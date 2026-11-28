@@ -3,8 +3,10 @@ import { SAVE_FAILED } from '../lib/messages';
 import ConfirmDialog from './ConfirmDialog';
 import EmptyState from './EmptyState';
 import { formatShortDay, todayKey } from '../lib/journal';
+import { loadSettings } from '../lib/settings';
 import {
   LIST_ITEM_MAX,
+  LIST_LINK_MAX,
   LIST_NOTE_MAX,
   LIST_PRICE_MAX,
   addItem,
@@ -70,15 +72,45 @@ function readAmount(text: string): number | null {
   return Number.isFinite(n) && n > 0 && n < 10_000_000 ? Math.round(n * 100) / 100 : null;
 }
 
+/** The price bands a shared wishlist is grouped into, in this order (only bands with items are shared). */
+const BANDS = [
+  { title: 'Under $100', has: (n: number | null) => n !== null && n < 100 },
+  { title: '$100 to $200', has: (n: number | null) => n !== null && n >= 100 && n <= 200 },
+  { title: 'Over $200', has: (n: number | null) => n !== null && n > 200 },
+  { title: 'No price yet', has: (n: number | null) => n === null },
+];
+
+/** "Asya's wishlist 🎁" when I've set a name, otherwise "My wishlist 🎁". */
+function wishlistTitle(name: string): string {
+  const n = name.trim();
+  if (!n) return 'My wishlist 🎁';
+  return `${n}${/s$/i.test(n) ? "'" : "'s"} wishlist 🎁`;
+}
+
 /**
- * The wishlist as plain text to send: "My wishlist 🎁", then one line per item not yet got —
- * "Cozy sweater, $45 (the green one)". Only text; no link, nothing about the app or this device.
+ * The wishlist as clean plain text to send (WhatsApp, Messages, email): a title, then one section per price
+ * band that has items — Under $100, $100 to $200, Over $200, No price yet — each item as
+ * "♡ Name — $45 (note)" (a plain text heart, not an emoji), cheapest first (no-price ones A to Z), with its link alone on the next line so it stays
+ * tappable. Only what I still want: anything marked "Got it" is left out. Nothing else, no markdown.
  */
-export function wishlistText(items: ListItem[]): string | null {
-  const wanted = items.filter((i) => !i.checked).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+export function wishlistText(items: ListItem[], name = ''): string | null {
+  const wanted = items.filter((i) => !i.checked && i.text.trim());
   if (wanted.length === 0) return null;
-  const line = (i: ListItem) => `${i.text}${i.price ? `, ${i.price}` : ''}${i.note ? ` (${i.note})` : ''}`;
-  return ['My wishlist 🎁', ...wanted.map(line)].join('\n');
+  const priced = wanted.map((i) => ({ i, n: priceAmount(i.price) }));
+  const lines: string[] = [wishlistTitle(name)];
+  for (const band of BANDS) {
+    const inBand = priced
+      .filter((p) => band.has(p.n))
+      .sort((a, b) => (a.n ?? 0) - (b.n ?? 0) || a.i.text.localeCompare(b.i.text, undefined, { sensitivity: 'base' }));
+    if (!inBand.length) continue;
+    lines.push('', band.title);
+    for (const { i, n } of inBand) {
+      const price = n !== null ? dollars(n) : i.price?.trim() || '';
+      lines.push(`♡ ${i.text.trim()}${price ? ` — ${price}` : ''}${i.note?.trim() ? ` (${i.note.trim()})` : ''}`);
+      if (i.link?.trim()) lines.push(`   ${i.link.trim()}`);
+    }
+  }
+  return lines.join('\n');
 }
 
 /** Copies text, with an older-browser fallback. Resolves false if nothing worked. */
@@ -118,6 +150,7 @@ export default function RichListItems({ list, kind, apply }: Props) {
   const [name, setName] = useState('');
   const [price, setPrice] = useState('');
   const [note, setNote] = useState('');
+  const [link, setLink] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState('');
   const [confirm, setConfirm] = useState<ListItem | null>(null);
@@ -138,6 +171,7 @@ export default function RichListItems({ list, kind, apply }: Props) {
     setName(item?.text ?? '');
     setPrice(item?.price ?? '');
     setNote(item?.note ?? '');
+    setLink(item?.link ?? '');
     setError(null);
     setMessage('');
   }
@@ -146,7 +180,7 @@ export default function RichListItems({ list, kind, apply }: Props) {
     e.preventDefault();
     if (!name.trim()) return setError(copy.nameMissing);
     setBusy(true);
-    const draft = { text: name, note, ...(copy.price ? { price } : {}) };
+    const draft = { text: name, note, ...(copy.price ? { price } : {}), ...(kind === 'wishlist' ? { link } : {}) };
     const existing = list.items.find((i) => i.id === editing);
     const ok = await apply((l) => (existing ? editItem(l, existing.id, draft) : addItem(l, draft)));
     setBusy(false);
@@ -191,7 +225,7 @@ export default function RichListItems({ list, kind, apply }: Props) {
 
   /** Share sheet if the device has one; otherwise copy to the clipboard. */
   async function share() {
-    const text = wishlistText(list.items);
+    const text = wishlistText(list.items, loadSettings().userName);
     if (!text) return setMessage('Nothing to share yet.');
     if (typeof navigator.share === 'function') {
       try {
@@ -237,6 +271,24 @@ export default function RichListItems({ list, kind, apply }: Props) {
         </label>
         <input id="rich-note" className="input" value={note} maxLength={LIST_NOTE_MAX} placeholder={copy.notePlaceholder} onChange={(e) => setNote(e.target.value)} />
       </div>
+      {kind === 'wishlist' && (
+        <div className="field">
+          <label htmlFor="rich-link">
+            Link <span className="optional">(optional)</span>
+          </label>
+          <input
+            id="rich-link"
+            className="input"
+            type="url"
+            inputMode="url"
+            autoComplete="off"
+            value={link}
+            maxLength={LIST_LINK_MAX}
+            placeholder="e.g. https://shop.com/reading-lamp"
+            onChange={(e) => setLink(e.target.value)}
+          />
+        </div>
+      )}
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="form-actions">
         <button type="submit" className="btn-primary" disabled={busy}>

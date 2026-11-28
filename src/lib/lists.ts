@@ -9,6 +9,7 @@ export const LIST_TITLE_MAX = 80;
 export const LIST_ITEM_MAX = 140;
 export const LIST_NOTE_MAX = 200;
 export const LIST_PRICE_MAX = 20;
+export const LIST_LINK_MAX = 500;
 
 const now = () => new Date().toISOString();
 
@@ -53,13 +54,21 @@ export function renameList(list: UserList, title: string): Promise<UserList> {
   return save({ ...list, title: title.trim().slice(0, LIST_TITLE_MAX), updatedAt: now() });
 }
 
-export type ItemDraft = { text: string; note?: string; price?: string };
+export type ItemDraft = { text: string; note?: string; price?: string; link?: string };
 
 const clean = (d: ItemDraft) => ({
   text: d.text.trim().slice(0, LIST_ITEM_MAX),
   ...(d.note !== undefined ? { note: d.note.trim().slice(0, LIST_NOTE_MAX) } : {}),
   ...(d.price !== undefined ? { price: d.price.trim().slice(0, LIST_PRICE_MAX) } : {}),
+  ...(d.link !== undefined ? { link: tidyLink(d.link) } : {}),
 });
+
+/** A link as typed or pasted: trimmed, one line, and "www.x.com" becomes "https://www.x.com" so it's tappable. */
+export function tidyLink(text: string): string {
+  const t = text.trim().split(/\s+/)[0] ?? '';
+  if (!t) return '';
+  return (/^[a-z][a-z0-9+.-]*:\/\//i.test(t) ? t : `https://${t}`).slice(0, LIST_LINK_MAX);
+}
 
 export function addItem(list: UserList, draft: string | ItemDraft): Promise<UserList> {
   const t = now();
@@ -166,6 +175,7 @@ export function listFromBackup(raw: unknown): UserList | null {
       ...(i.doneAt !== undefined ? { doneAt: isIsoTime(i.doneAt) ? i.doneAt : null } : {}),
       ...(typeof i.note === 'string' ? { note: i.note.slice(0, LIST_NOTE_MAX) } : {}),
       ...(typeof i.price === 'string' ? { price: i.price.slice(0, LIST_PRICE_MAX) } : {}),
+      ...(typeof i.link === 'string' && i.link.trim() ? { link: i.link.trim().slice(0, LIST_LINK_MAX) } : {}),
       ...(typeof i.saved === 'number' && Number.isFinite(i.saved) && i.saved > 0 ? { saved: Math.round(i.saved * 100) / 100 } : {}),
       createdAt: created,
       updatedAt: isIsoTime(i.updatedAt) ? i.updatedAt : created,

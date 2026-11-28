@@ -26,6 +26,8 @@ export type ListItem = {
   note?: string;
   /** Wishlist price / bucket list cost (optional), as typed ("$40"). */
   price?: string;
+  /** Wishlist: an optional link to where it's sold (shared on its own line, so it stays tappable). */
+  link?: string;
   /** Dollars put aside for it so far (wishlist and bucket list items with a price). Missing = $0. */
   saved?: number;
   createdAt: string;
