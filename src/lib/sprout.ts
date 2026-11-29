@@ -87,6 +87,14 @@ export type FoodDraft = {
   portion?: string;
   /** Scaled from my own numbers for another amount: how ("135 g of 150 g"). */
   scaled?: string;
+  /** How many (the numbers are for all of them together). */
+  count?: number;
+  /** How much was eaten, as an amount. */
+  amount?: { n: number; unit: string };
+  edited?: boolean;
+  /** When they said "remember this instead" (ISO time): the newest one wins. */
+  remember?: string;
+  usual?: FoodLog['usual'];
 };
 
 const grams = (v: number | null) => (v === null || !Number.isFinite(v) || v < 0 || v > NUTRIENT_MAX ? null : Math.round(v * 10) / 10);
@@ -99,6 +107,11 @@ export function cleanFood(f: FoodDraft): Omit<FoodLog, 'id' | 'createdAt'> {
     sugar: grams(f.sugar),
     addedSugar: grams(f.addedSugar),
     ...(f.scaled?.trim() ? { scaled: f.scaled.trim().slice(0, PORTION_MAX) } : {}),
+    ...(f.count && f.count > 1 ? { count: Math.min(500, Math.round(f.count)) } : {}),
+    ...(f.amount && Number.isFinite(f.amount.n) && f.amount.n > 0 ? { amount: { n: f.amount.n, unit: f.amount.unit.slice(0, 12) } } : {}),
+    ...(f.edited ? { edited: true as const } : {}),
+    ...(f.remember ? { remember: f.remember } : {}),
+    ...(f.usual && f.usual.calories !== null && !f.remember ? { usual: f.usual } : {}),
     ...(f.estimate ? { estimate: true as const, ...(f.portion?.trim() ? { portion: f.portion.trim().slice(0, PORTION_MAX) } : {}) } : {}),
   };
 }
@@ -110,8 +123,14 @@ export function cleanFood(f: FoodDraft): Omit<FoodLog, 'id' | 'createdAt'> {
 export async function knownFoods(limit = 80): Promise<FoodLog[]> {
   const days = await listHealthDays();
   const seen = new Map<string, FoodLog>();
-  const all = days.flatMap((d) => d.foods ?? []).filter((f) => !f.estimate && !f.scaled && f.calories !== null && f.name.trim());
-  all.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  // My usual portion of a food: logged with my own numbers, one of it, not scaled or changed afterwards —
+  // unless I said "remember this instead", which always wins.
+  const all = days
+    .flatMap((d) => d.foods ?? [])
+    // A usual entry corrected afterwards still remembers its numbers from before the correction.
+    .map((f) => (f.edited && f.usual && !f.remember ? ({ ...f, ...f.usual, edited: undefined, estimate: undefined, scaled: undefined, count: undefined } as FoodLog) : f))
+    .filter((f) => f.calories !== null && f.name.trim() && (f.remember || (!f.estimate && !f.scaled && !f.edited && !(f.count && f.count > 1))));
+  all.sort((a, b) => (b.remember ?? '').localeCompare(a.remember ?? '') || b.createdAt.localeCompare(a.createdAt));
   for (const f of all) {
     const key = foodKey(f.name);
     if (key && !seen.has(key)) seen.set(key, f);
@@ -143,14 +162,13 @@ export const addFood = (date: string, food: FoodDraft) =>
 export const deleteFood = (date: string, id: string) => change(date, (d) => ({ ...d, foods: d.foods.filter((f) => f.id !== id) }));
 
 /** Changes one food in place (same place in the list, same id): new numbers, a new count, or a different food. */
-export const replaceFood = (date: string, id: string, food: FoodDraft & { count?: number }) =>
+export const replaceFood = (date: string, id: string, food: FoodDraft) =>
   change(date, (d) => ({
     ...d,
     foods: d.foods.map((f) => {
       if (f.id !== id) return f;
       const clean = cleanFood(food);
-      const count = food.count && food.count > 1 ? Math.min(50, Math.round(food.count)) : undefined;
-      return { id: f.id, createdAt: f.createdAt, ...clean, name: clean.name.trim().slice(0, 60), ...(count ? { count } : {}) };
+      return { id: f.id, createdAt: f.createdAt, ...clean, name: clean.name.trim().slice(0, 60) };
     }),
   }));
 

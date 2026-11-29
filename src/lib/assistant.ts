@@ -5,7 +5,7 @@
   happened. Nothing here is saved: the chat lives only in the open panel.
 */
 import { isValidDayKey } from './calendar';
-import { ONE_YEAR_DAYS, daysBetween, fullDate, resolveSpokenDate } from './spokenDate';
+import { ONE_YEAR_DAYS, daysBetween, fullDate, resolvePastDate, resolveSpokenDate } from './spokenDate';
 import { beginUndo, endUndo, noteCreated, type UndoSnapshot } from './undo';
 import { closest, kShorthand, likeness, negated, numbersIn, ordinal, spelledAlike } from './voiceText';
 import { MEDICATIONS_STORE } from './db';
@@ -70,6 +70,7 @@ async function buildContext(page: string, day: string, recent: RecentItem[]) {
         protein: f.protein,
         sugar: f.sugar,
         addedSugar: f.addedSugar,
+        ...(f.count && f.count > 1 ? { count: f.count } : {}),
         ...(f.estimate ? { estimate: true } : {}),
       })),
       water: d?.water ?? 0,
@@ -91,6 +92,13 @@ async function buildContext(page: string, day: string, recent: RecentItem[]) {
       if (t) recentItems.push({ kind: 'todo', date: item.date, id: t.id, text: t.text, done: t.done });
     }
   }
+  // The week before yesterday, names only: so "the same as on Monday" / "delete the pasta from Tuesday" can name it.
+  const earlierDays: unknown[] = [];
+  for (let i = 2; i <= 8; i++) {
+    const key = shiftDay(day, -i);
+    const foods = ((await getHealthDay(key))?.foods ?? []).map((f) => f.name).filter(Boolean);
+    if (foods.length) earlierDays.push({ date: key, weekday: new Date(`${key}T12:00:00`).toLocaleDateString('en-US', { weekday: 'long' }), foods });
+  }
   const meds = await listMedications();
   const known = await knownFoods().catch(() => [] as FoodLog[]);
   const foodNames = await allFoodNames().catch(() => [] as string[]);
@@ -103,6 +111,7 @@ async function buildContext(page: string, day: string, recent: RecentItem[]) {
       tomorrowOfContext: tomorrow,
       yesterdayOfContext: yesterday,
       days,
+      earlierDays,
       medications: meds.map((m) => ({ id: m.id, name: m.name, usualTime: m.timing })),
       knownFoods: known.map((f) => ({ name: f.name, calories: f.calories, protein: f.protein, sugar: f.sugar, addedSugar: f.addedSugar })),
       recent: recentItems,
@@ -367,7 +376,7 @@ function portionMath(
   said: string,
   numbers: Set<number>,
   knownFood: FoodLog | null,
-): { ratio: number; base: Base; eatenLabel: string; fromLabel: string; name?: string } | { error: string } {
+): { ratio: number; base: Base; eatenLabel: string; fromLabel: string; name?: string; amount?: { n: number; unit: string } } | { error: string } {
   const about = /\b(about|around|roughly|approximately|approx|nearly|almost|like)\b/i.test(said) ? 'about ' : '';
   const said1 = (v: unknown) => {
     const n = num(v);
@@ -420,9 +429,58 @@ function portionMath(
   if (!(ratio > 0) || ratio > 50) return { error: 'the amounts didn’t add up' };
   const label = (x: { n: number | null; unitWord: string; unit: (typeof UNITS)[string] | null }) =>
     `${x.n}${x.unit ? (x.unit.label.length <= 2 ? x.unit.label : ` ${x.unit.label}`) : x.unitWord ? ` ${x.unitWord}` : ''}`;
-  return { ratio, base, eatenLabel: ` ${about}${label(eaten)}`, fromLabel: label(of) };
+  return { ratio, base, eatenLabel: ` ${about}${label(eaten)}`, fromLabel: label(of), amount: { n: eaten.n, unit: eaten.unit ? eaten.unit.label : eaten.unitWord } };
 }
 const kcalText = (n: number) => n.toLocaleString();
+
+/* ------------------------------------------ finding foods by name ------------------------------------------ */
+
+/** A food name for comparing: no "a/my/the", no "entry"/"one" at the end, and plurals as singulars ("cookies" = "cookie"). */
+const foodWords = (name: string) =>
+  foodKey(name)
+    .replace(/\s+(entry|entries|one|ones|thing|item)$/, '')
+    .split(' ')
+    .filter(Boolean)
+    .map((w) => (w.length > 3 ? w.replace(/(ch|sh|x|ss)es$/, '$1').replace(/oes$/, 'o').replace(/([^s])s$/, '$1').replace(/ie$/, 'y') : w));
+const sameFood = (a: string, b: string) => {
+  const x = foodWords(a).join(' ');
+  return !!x && x === foodWords(b).join(' ');
+};
+
+/**
+ * The foods on a day that a spoken name means, best match first and — among equally good ones — the most recently
+ * logged first: the same name ("cookies" = "Cookie"), then a name made of the same words ("pasta" ↔ "Pasta and
+ * pesto"), then a close spelling ("chocolat cookie"). Nothing that's merely a bit alike.
+ */
+function matchFoods(list: FoodLog[], spoken: string): FoodLog[] {
+  const said = foodWords(spoken);
+  if (!said.length) return [];
+  const score = (f: FoodLog) => {
+    const name = foodWords(f.name);
+    if (!name.length) return 0;
+    if (name.join(' ') === said.join(' ')) return 1;
+    if (said.every((w) => name.includes(w)) || name.every((w) => said.includes(w))) return 0.9;
+    return likeness(said.join(' '), name.join(' '));
+  };
+  const scored = list.map((f) => ({ f, s: score(f) })).filter((x) => x.s >= 0.7);
+  if (!scored.length) return [];
+  const best = Math.max(...scored.map((x) => x.s));
+  return scored
+    .filter((x) => x.s >= best - 0.001)
+    .map((x) => x.f)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+/** "about 520 cal, 18g protein (est.)" / "400 cal" / "no calories". */
+function foodNumbers(f: { calories: number | null; protein: number | null; estimate?: boolean }, withProtein = true): string {
+  if (f.calories === null && (f.protein === null || !withProtein)) return 'no numbers';
+  const about = f.estimate ? 'about ' : '';
+  const parts = [f.calories === null ? null : `${about}${kcalText(f.calories)} cal`, withProtein && f.protein !== null ? `${f.calories === null ? about : ''}${f.protein}g protein` : null].filter(Boolean);
+  return `${parts.join(', ')}${f.estimate ? ' (est.)' : ''}`;
+}
+
+/** Can these numbers be my usual ones for this food? (my own numbers, one of it, not scaled or changed) */
+const isUsual = (f: FoodLog) => f.calories !== null && !f.estimate && !f.scaled && !f.edited && !(f.count && f.count > 1);
 
 /**
  * Runs every action and returns one short line for each: what was done, or — when an action can't be done —
@@ -447,9 +505,7 @@ async function runActions(
   };
   const numbers = numbersSaid(said);
   const tomorrow = shiftDay(day, 1);
-  const yesterday = shiftDay(day, -1);
   const canChange = new Set([day, tomorrow]);
-  const canRead = new Set([yesterday, day, tomorrow]);
   let held: HeldEntry | null = null;
   const out: string[] = [];
   const foods: Record<string, string[]> = {};
@@ -481,28 +537,114 @@ async function runActions(
     return date;
   };
 
-  /** For corrections: the day on screen, or any day the last recording landed on. */
+  /**
+   * For corrections and "the same as…": the day on screen, a day they named ("yesterday", "on Monday", "November
+   * 20th") up to a year back, or any day the last recording landed on. Said back when it can't be used.
+   */
   const correctable = new Set([day, ...recent.map((x) => x.date)]);
-  const correctDay = (v: unknown, what: string): string | null => {
-    const date = typeof v === 'string' && isValidDayKey(v) ? v : day;
+  const pastOrRecent = (dateValue: unknown, whenValue: unknown, what: string): string | null => {
+    const when = str(whenValue, 80);
+    const fromWords = when ? resolvePastDate(when, realToday, day) : null;
+    if (when && !fromWords && !(typeof dateValue === 'string' && isValidDayKey(dateValue))) {
+      out.push(`Couldn’t do: ${what}, because I couldn’t work out which day “${when}” is.`);
+      return null;
+    }
+    const date = fromWords ?? (typeof dateValue === 'string' && isValidDayKey(dateValue) ? dateValue : day);
     if (correctable.has(date)) return date;
-    out.push(`Couldn’t do: change ${what} on ${dateLabel(date)}. I can only correct today’s entries and the ones I just added.`);
-    return null;
+    if (date > shiftDay(realToday, 1)) { out.push(`Couldn’t do: ${what} on ${dateLabel(date)}, because that day hasn’t happened yet.`); return null; }
+    if (daysBetween(date, realToday) > ONE_YEAR_DAYS) { out.push(`Couldn’t do: ${what} on ${dateLabel(date)}, because that’s more than a year ago.`); return null; }
+    return date;
   };
-  /** The most recently added food matching an id or a name on a day (and whether others shared that name). */
-  const findFood = async (date: string, idValue: unknown, nameValue: unknown) => {
-    const list = (await getHealthDay(date))?.foods ?? [];
-    const byId = list.find((f) => f.id === idValue);
-    const key = foodKey(str(nameValue, 60));
-    const named = key ? list.filter((f) => foodKey(f.name) === key || foodKey(f.name).includes(key) || key.includes(foodKey(f.name))) : [];
-    const pick = byId ?? [...named].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null;
-    const sameName = pick ? list.filter((f) => foodKey(f.name) === foodKey(pick.name)).length : 0;
-    return { food: pick, several: sameName > 1 };
+  const correctDay = (a: Record<string, unknown>, what: string) => pastOrRecent(a.date, a.when, what);
+  /**
+   * The food(s) a correction means on a day: by id, else by name (see matchFoods). With no day named and nothing
+   * matching on the day on screen, the days the last recording landed on are looked at too.
+   */
+  const findFoods = async (date: string, a: Record<string, unknown>, nameValue: unknown) => {
+    const look = async (d: string) => {
+      const list = (await getHealthDay(d))?.foods ?? [];
+      const byId = list.find((f) => f.id === a.id);
+      return byId ? [byId] : matchFoods(list, str(nameValue, 60));
+    };
+    let matches = await look(date);
+    let on = date;
+    if (!matches.length && !str(a.when) && date === day) {
+      for (const d of [...new Set(recent.map((x) => x.date))].reverse()) {
+        if (d === date) continue;
+        const m = await look(d);
+        if (m.length) { matches = m; on = d; break; }
+      }
+    }
+    return { matches, date: on };
+  };
+  /** To-dos can be on days ahead too: the day they named (ahead or past, within a year), else the day sent or on screen. */
+  const todoDay = (a: Record<string, unknown>, what: string): string | null => {
+    const when = str(a.when, 80);
+    const ahead = when ? resolveSpokenDate(when, realToday, day) : null;
+    const date = !when
+      ? typeof a.date === 'string' && isValidDayKey(a.date) ? a.date : day
+      : ahead && ahead >= realToday ? ahead : resolvePastDate(when, realToday, day) ?? ahead;
+    if (!date) { out.push(`Couldn’t do: ${what}, because I couldn’t work out which day “${when}” is.`); return null; }
+    if (Math.abs(daysBetween(realToday, date)) > ONE_YEAR_DAYS) { out.push(`Couldn’t do: ${what} on ${dateLabel(date)}, because that’s more than a year away.`); return null; }
+    return date;
+  };
+  /** "Cookie, about 160 cal" / "Cookie × 2, 300 cal". */
+  const foodShort = (f: FoodLog) =>
+    `${cap(f.name || 'a food')}${f.count && f.count > 1 ? ` × ${f.count}` : ''}, ${f.calories === null ? 'no calories' : `${f.estimate ? 'about ' : ''}${kcalText(f.calories)} cal`}`;
+  /** When several entries matched and only the newest is changed: which one it was. */
+  const whichOne = (f: FoodLog, n: number, date: string) =>
+    n > 1 ? ` (the most recent of ${n}, logged at ${timeOf(f.createdAt)}${date === realToday ? ' today' : ''})` : '';
+  /** "same as yesterday" / "same as earlier today" / "same as on Monday, November 23". */
+  const sameAs = (from: string) =>
+    from === shiftDay(day, -1) ? 'same as yesterday' : from === day ? 'same as earlier today' : `same as on ${fullDate(from, realToday)}`;
+  /** "both" / "all of them" / "all 3": every match, not only the newest. */
+  const wantsAll = (v: unknown) => v === true || /\b(both|all of them|all the|every one|each of them|all \d+|all (two|three|four|five))\b/i.test(latest);
+  /**
+   * Copies a food from an earlier day ("the same pasta as yesterday"): its numbers exactly (an estimate stays
+   * marked), or scaled for "but half" / "but only two of them". The toast says the numbers and where they came from.
+   */
+  const copyFood = async (from: string, to: string, spoken: string, a: Record<string, unknown>): Promise<boolean> => {
+    const list = (await getHealthDay(from))?.foods ?? [];
+    const byId = list.find((f) => f.id === a.id);
+    const matches = byId ? [byId] : matchFoods(list, spoken);
+    const food = matches[0];
+    if (!food) return false;
+    const was = food.count && food.count > 1 ? food.count : 1;
+    const count = num(a.count);
+    const saidCount = count !== null && Number.isInteger(count) && count >= 1 && count <= 500 && numbers.has(count) ? count : null;
+    const f = num(a.fraction);
+    const share = f !== null && f > 0 && f < 1 ? [...fractionsSaid(latest).entries()].find(([v]) => Math.abs(v - f) < 0.011) ?? null : null;
+    const ratio = share ? share[0] : saidCount !== null ? saidCount / was : 1;
+    const scale = (v: number | null, whole: boolean) => (v === null ? null : whole ? Math.round(v * ratio) : g1(v * ratio));
+    const copy = {
+      name: food.name,
+      calories: scale(food.calories, true),
+      protein: scale(food.protein, false),
+      sugar: scale(food.sugar, false),
+      addedSugar: scale(food.addedSugar, false),
+      estimate: !!food.estimate,
+      portion: share ? '' : food.portion ?? '',
+      count: share ? 1 : saidCount ?? was,
+      ...(share ? { scaled: `${share[1]} (scaled from ${food.calories === null ? 'the whole' : `${kcalText(food.calories)} cal`})` } : food.scaled ? { scaled: food.scaled } : {}),
+      ...(food.amount ? { amount: { n: g1(food.amount.n * (share ? ratio : 1)), unit: food.amount.unit } } : {}),
+      ...(food.edited || (ratio !== 1 && !share && !food.estimate) ? { edited: true } : {}),
+    };
+    const saved = await addFood(to, copy);
+    if (saved?.foods?.length) touch('food', to, saved.foods.at(-1)!.id);
+    await countSame(to, copy.name);
+    const several = matches.length > 1 ? `; you had ${matches.length} that day, so I used the latest` : '';
+    const where = to === day ? '' : ` ${forDay(to)}`;
+    if (share) {
+      out.push(`${cap(copy.name)}, ${share[1]}: ${foodNumbers(copy)}${where} (${sameAs(from)}, scaled from ${food.calories === null ? 'the whole' : `${food.estimate ? 'about ' : ''}${kcalText(food.calories)} cal`}${several}).`);
+    } else {
+      const countLabel = copy.count > 1 ? ` × ${copy.count}` : '';
+      const each = food.calories === null ? null : Math.round(food.calories / was);
+      const fromLabel = ratio !== 1 && each !== null ? `, ${copy.count} × ${food.estimate ? 'about ' : ''}${kcalText(each)} cal` : '';
+      out.push(`${cap(copy.name)}${countLabel}, ${foodNumbers(copy)}${where} (${sameAs(from)}${fromLabel}${several}).`);
+    }
+    return true;
   };
   const timeOf = (iso: string) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-  /** "Cookie", "Cookie × 2", and — when several share the name — which one: "Cookie (160 kcal, logged at 3:05 PM)". */
-  const foodTitle = (f: FoodLog, several: boolean) =>
-    `${cap(f.name || 'a food')}${f.count && f.count > 1 ? ` × ${f.count}` : ''}${several ? ` (${f.calories === null ? 'no calories' : `${f.estimate ? 'about ' : ''}${kcalText(f.calories)} cal`}, logged at ${timeOf(f.createdAt)})` : ''}`;
   const g1 = (n: number) => Math.round(n * 10) / 10;
   /** ", 2nd today" when the same food is on that day more than once (logged normally — people do eat twice). */
   const rep = (date: string, name: string) => {
@@ -525,14 +667,6 @@ async function runActions(
     else return date;
     return null;
   };
-  const readable = (v: unknown): string | null => {
-    const date = dateOf(v);
-    if (!date) out.push('Couldn’t do: one part, because I couldn’t tell which day you meant.');
-    else if (!canRead.has(date)) out.push(`Couldn’t do: the part about ${onDay(date)}. I can only look at yesterday, today and tomorrow.`);
-    else return date;
-    return null;
-  };
-
   for (const raw of actions) {
     const a = (raw ?? {}) as Record<string, unknown>;
     try {
@@ -606,18 +740,25 @@ async function runActions(
           // "I skipped lunch", "no coffee": a negated food is never logged.
           if (negated(latest, spokenName)) { out.push(`Didn’t log ${spokenName.toLowerCase()}, because you said you didn’t have it.`); break; }
           // A name already used before keeps its exact wording; a near miss ("barbells bar") becomes that name.
+          // "The same pasta as yesterday" (even if it came through as a new food): a copy of that entry, exact.
+          const ref = latest.match(/\bsame\b[^.!?]*?\b(?:as|from|like)\s+(?:i had\s+|on\s+)?((?:the day before )?yesterday|last night|this morning|earlier(?: today)?|(?:last |on )?(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday)|\d+ days ago|the \d{1,2}(?:st|nd|rd|th)?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w* \d{1,2}(?:st|nd|rd|th)?)/i);
+          if (ref) {
+            const from = resolvePastDate(ref[1], realToday, day);
+            if (from && (from !== day || /earlier|this morning/i.test(ref[1])) && (await copyFood(from, date, spokenName, a))) break;
+          }
           const sameName = foodNames.find((n) => foodKey(n) === foodKey(spokenName));
-          const nearName = sameName ? null : closest(spokenName, foodNames, (n) => n, 0.85, spelledAlike);
+          // A near miss is a mishearing ("barbells bar"); "cookie" vs "cookies" is just the number, so it stays as said.
+          const nearName = sameName || foodNames.some((n) => sameFood(n, spokenName)) ? null : closest(spokenName, foodNames, (n) => n, 0.85, spelledAlike);
           const name = sameName ?? nearName ?? spokenName;
           const matchedNote = nearName ? ` (matched to your “${nearName}”)` : '';
-          const knownFood = known.find((f) => foodKey(f.name) === foodKey(name)) ?? null;
+          const knownFood = known.find((f) => sameFood(f.name, name)) ?? null;
           const wantsEstimate = a.estimate === true;
           // Portion math: my numbers are for one amount, I ate another ("150 g is 60 cal, I had 135 g",
           // "half a Barebells bar"). Every number is scaled by the same ratio — exact, never an estimate.
           if (a.eaten || a.fraction !== undefined && a.fraction !== null) {
             const math = portionMath(a, latest, numbers, knownFood);
             if ('error' in math) { out.push(`Couldn’t do: log ${name.toLowerCase()} — ${math.error}.`); break; }
-            const { ratio, base, eatenLabel, fromLabel } = math;
+            const { ratio, base, eatenLabel, fromLabel, amount } = math;
             const scale = (v: number | null, whole: boolean) => (v === null ? null : whole ? Math.round(v * ratio) : Math.round(v * ratio * 10) / 10);
             const food = {
               name: math.name ?? name,
@@ -626,6 +767,7 @@ async function runActions(
               sugar: scale(base.sugar, false),
               addedSugar: scale(base.addedSugar, false),
               scaled: `${eatenLabel.replace(/^,?\s*/, '')} (scaled from ${fromLabel})`,
+              ...(amount ? { amount } : {}),
             };
             if (food.sugar !== null && food.addedSugar !== null && food.addedSugar > food.sugar) food.addedSugar = food.sugar;
             const saved = await addFood(date, food);
@@ -641,6 +783,65 @@ async function runActions(
             out.push(
               `${cap(food.name)}${eatenLabel}: ${nums.length ? nums.join(', ').replace(', (', ' (') : 'no numbers'} (scaled from ${fromLabel}${again})${date === day ? '' : ` ${forDay(date)}`}.`,
             );
+            break;
+          }
+          // A number of them ("three shortbread", "twelve cookies", "a dozen"): the numbers for ONE, times the count.
+          const countSaid = num(a.count);
+          const count = countSaid !== null && Number.isInteger(countSaid) && countSaid >= 2 && countSaid <= 500 && numbers.has(countSaid) ? countSaid : null;
+          if (count !== null) {
+            const saidNum = (v: unknown) => {
+              const n = num(v);
+              return n !== null && numbers.has(n) ? n : null;
+            };
+            const statedNow = { calories: stated.calories ?? saidNum(a.calories), protein: stated.protein ?? saidNum(a.protein), sugar: saidNum(a.sugar), addedSugar: saidNum(a.addedSugar) };
+            const anyStated = Object.values(statedNow).some((v) => v !== null);
+            // Numbers they said: for each one ("80 calories each", "my 80 calorie shortbread") or for all of them.
+            const each = /\b(each|apiece|a piece|per (?:one|piece|item|cookie|bar|slice|\w+))\b/i.test(latest)
+              ? true
+              : /\b(total|in total|altogether|all together|combined|for all|for the lot)\b/i.test(latest)
+                ? false
+                : a.numbersAre === 'each';
+            let per: Base;
+            let how: string;
+            let est = false;
+            if (!anyStated && knownFood) {
+              per = { calories: knownFood.calories, protein: knownFood.protein, sugar: knownFood.sugar, addedSugar: knownFood.addedSugar };
+              how = `${count} × your usual ${knownFood.calories === null ? 'numbers' : `${kcalText(knownFood.calories)} cal`}`;
+            } else {
+              const one = (v: unknown, max: number) => {
+                const n = num(v);
+                if (n === null || n < 0 || n > max || !wantsEstimate) return null;
+                est = true;
+                return n;
+              };
+              const perOf = (k: keyof Base, max: number) => {
+                const v = statedNow[k];
+                if (v !== null) return each ? v : g1(v / count);
+                return one(a[k], max);
+              };
+              per = { calories: perOf('calories', 3000), protein: perOf('protein', 300), sugar: perOf('sugar', 300), addedSugar: perOf('addedSugar', 300) };
+              if (per.sugar !== null && per.addedSugar !== null && per.addedSugar > per.sugar) per.addedSugar = per.sugar;
+              how = per.calories === null ? '' : `${est && statedNow.calories === null ? 'about ' : ''}${kcalText(Math.round(per.calories))} cal each`;
+            }
+            const times = (v: number | null, whole: boolean) => (v === null ? null : whole ? Math.round(v * count) : g1(v * count));
+            const caloriesTotal = statedNow.calories !== null && !each ? statedNow.calories : times(per.calories, true);
+            const est2 = est && statedNow.calories === null;
+            const food = {
+              name: knownFood && !anyStated ? knownFood.name : name,
+              calories: caloriesTotal,
+              protein: statedNow.protein !== null && !each ? statedNow.protein : times(per.protein, false),
+              sugar: times(per.sugar, false),
+              addedSugar: times(per.addedSugar, false),
+              estimate: est,
+              portion: est ? str(a.portion, 60).replace(/^\(|\)$/g, '') : '',
+              count,
+            };
+            const savedMany = await addFood(date, food);
+            if (savedMany?.foods?.length) touch('food', date, savedMany.foods.at(-1)!.id);
+            await countSame(date, food.name);
+            const calText = food.calories === null ? 'no calories' : `${est2 ? 'about ' : ''}${kcalText(food.calories)} cal`;
+            const note = [est2 ? 'est.' : est ? 'the rest estimated' : '', how].filter(Boolean).join('; ');
+            out.push(`${cap(food.name)} × ${count}, ${calText}${note ? ` (${note})` : ''}${rep(date, food.name)}${date === day ? '' : ` ${forDay(date)}`}${matchedNote}.`);
             break;
           }
           // A food logged before with my own numbers: those numbers, exactly (unless I said new ones now).
@@ -686,61 +887,108 @@ async function runActions(
           break;
         }
         case 'copy_food': {
-          const from = readable(a.from);
-          const to = from && writable(a.to);
-          if (!from || !to) break;
-          const list = (await getHealthDay(from))?.foods ?? [];
-          const n = str(a.name || a.id).toLowerCase();
-          const food = list.find((f) => f.id === a.id) ?? (n ? list.filter((f) => f.name.toLowerCase().includes(n)) : []).at(0) ?? null;
-          if (!food) { out.push(`Couldn’t do: find that food on ${onDay(from)}, so nothing was copied.`); break; }
-          const { name, calories, protein, sugar, addedSugar, estimate, portion } = food;
-          const copied = await addFood(to, { name, calories, protein, sugar, addedSugar, estimate: !!estimate, portion });
-          if (copied?.foods?.length) touch('food', to, copied.foods.at(-1)!.id);
-          out.push(`Copied ${name || 'a food'}${calories === null ? '' : ` (${estimate ? 'about ' : ''}${kcalText(calories)} cal)`} from ${onDay(from)} to ${onDay(to)}.`);
+          // "the same pasta as yesterday", "same as on Monday but half": from any earlier day, by name.
+          const from = pastOrRecent(a.from, a.fromWhen ?? a.when, 'copy that food');
+          if (!from) break;
+          const to = a.to === undefined || a.to === null ? day : writable(a.to);
+          if (!to) break;
+          const spoken = str(a.name, 60);
+          if (!(await copyFood(from, to, spoken, a))) {
+            const what = spoken ? `the ${spoken.toLowerCase()} from ${onDay(from) === 'yesterday' ? 'yesterday' : onDay(from)}` : 'that food';
+            out.push(`Couldn’t place: “${what}” — nothing like it was logged on ${dateLabel(from)}, so nothing was copied.`);
+          }
           break;
         }
         case 'update_food': {
-          // "that was two cookies", "actually 300 calories": the same entry, new count or numbers; an estimate stays marked.
-          const date = correctDay(a.date, 'a food');
+          // "that was two cookies", "fix the pasta, it was 400 calories", "the yogurt was 100 grams": the same
+          // entry, new numbers. Numbers they say are exact (no "est." any more); a new count scales the numbers.
+          const date = correctDay(a, 'change a food');
           if (!date) break;
-          const { food, several } = await findFood(date, a.id, a.name);
-          if (!food) { out.push(`Couldn’t do: find ${str(a.name) ? `“${str(a.name)}”` : 'that food'} in the foods for ${dateLabel(date)}, so nothing was changed.`); break; }
+          const found = await findFoods(date, a, a.name);
+          const on = found.date;
+          if (!found.matches.length) { out.push(`Couldn’t do: find ${str(a.name) ? `“${str(a.name)}”` : 'that food'} in the foods for ${dateLabel(on)}, so nothing was changed.`); break; }
+          const targets = wantsAll(a.all) ? found.matches : found.matches.slice(0, 1);
           const saidNum = (v: unknown) => {
             const n = num(v);
             return n !== null && numbers.has(n) ? n : null;
           };
-          const count = saidNum(a.count);
-          const prev = food.count ?? 1;
-          const factor = count && count > 0 && count <= 50 ? count / prev : 1;
-          const scale = (v: number | null, whole: boolean) => (v === null ? null : whole ? Math.round(v * factor) : g1(v * factor));
-          const calories = stated.calories ?? saidNum(a.calories) ?? scale(food.calories, true);
-          const protein = stated.protein ?? saidNum(a.protein) ?? scale(food.protein, false);
-          const sugar = saidNum(a.sugar) ?? scale(food.sugar, false);
-          let addedSugar = saidNum(a.addedSugar) ?? scale(food.addedSugar, false);
-          if (sugar !== null && addedSugar !== null && addedSugar > sugar) addedSugar = sugar;
-          const nothing = factor === 1 && calories === food.calories && protein === food.protein && sugar === food.sugar && addedSugar === food.addedSugar;
-          if (nothing) { out.push(`Couldn’t do: work out what to change about ${foodTitle(food, several)}.`); break; }
-          const newCount = count && count > 0 && count <= 50 ? Math.round(count) : prev;
-          const portion = food.estimate ? (str(a.portion, 60).replace(/^\(|\)$/g, '') || food.portion || '') : '';
-          await replaceFood(date, food.id, { name: food.name, calories, protein, sugar, addedSugar, estimate: !!food.estimate, portion, count: newCount });
-          touch('food', date, food.id);
-          const about = food.estimate ? 'about ' : '';
-          out.push(
-            factor !== 1
-              ? `${foodTitle(food, several).replace(/ × \d+/, '')} updated to ${newCount}${calories === null ? '' : `, ${about}${kcalText(calories)} cal`}.`
-              : `${foodTitle(food, several)} updated: ${calories === null ? '' : `${about}${kcalText(calories)} cal`}${protein !== food.protein && protein !== null ? `, protein ${protein} g` : ''}${sugar !== food.sugar && sugar !== null ? `, sugar ${sugar} g` : ''}${addedSugar !== food.addedSugar && addedSugar !== null ? `, added sugar ${addedSugar} g` : ''}.`.replace(': ,', ':'),
-          );
+          // "remember this instead" / "that's my usual now": these numbers become the remembered ones.
+          const remember = (a.remember === true && /\b(remember|from now on|my usual|usual one|always)\b/i.test(latest)) || /\bremember (this|that|it)( one)? instead\b/i.test(latest);
+          for (const food of targets) {
+            const count = saidNum(a.count);
+            const prev = food.count ?? 1;
+            let factor = count && count > 0 && count <= 500 ? count / prev : 1;
+            let amount = food.amount;
+            let scaledLabel = food.scaled;
+            // A new amount eaten ("it was 100 grams"): only for an entry that knows its amount.
+            const eatenSaid = a.eaten && typeof a.eaten === 'object' ? (a.eaten as Record<string, unknown>) : null;
+            if (eatenSaid) {
+              const n = saidNum(eatenSaid.amount);
+              const unitWord = str(eatenSaid.unit, 12).toLowerCase().replace(/\.$/, '');
+              const unit = UNITS[unitWord] ?? null;
+              const old = food.amount ? UNITS[food.amount.unit] ?? null : null;
+              if (n === null || n <= 0) { out.push(`Couldn’t do: change ${foodShort(food)}, because I didn’t catch the new amount.`); continue; }
+              if (!food.amount) { out.push(`Couldn’t do: change ${foodShort(food)} to ${n}${unitWord ? ` ${unitWord}` : ''} — I don’t know how much the logged one was, so I can’t scale it. Say the new numbers instead.`); continue; }
+              if (unit && old && unit.kind !== old.kind) { out.push(`Couldn’t do: change ${foodShort(food)} — I can’t compare ${unitWord} with ${food.amount.unit}.`); continue; }
+              const r = unit && old ? (n * unit.factor) / (food.amount.n * old.factor) : unitWord === food.amount.unit || !unitWord ? n / food.amount.n : NaN;
+              if (!(r > 0) || r > 50) { out.push(`Couldn’t do: change ${foodShort(food)}, because the amounts didn’t add up.`); continue; }
+              factor = r;
+              amount = { n, unit: unit ? unit.label : unitWord || food.amount.unit };
+              scaledLabel = food.scaled ? food.scaled.replace(/^[^()]*/, `${n}${unit && unit.label.length <= 2 ? unit.label : ` ${amount.unit}`} `) : food.scaled;
+            }
+            const scale = (v: number | null, whole: boolean) => (v === null ? null : whole ? Math.round(v * factor) : g1(v * factor));
+            const said = { calories: stated.calories ?? saidNum(a.calories), protein: stated.protein ?? saidNum(a.protein), sugar: saidNum(a.sugar), addedSugar: saidNum(a.addedSugar) };
+            const anySaid = Object.values(said).some((v) => v !== null);
+            const calories = said.calories ?? scale(food.calories, true);
+            const protein = said.protein ?? scale(food.protein, false);
+            const sugar = said.sugar ?? scale(food.sugar, false);
+            let addedSugar = said.addedSugar ?? scale(food.addedSugar, false);
+            if (sugar !== null && addedSugar !== null && addedSugar > sugar) addedSugar = sugar;
+            const nothing = factor === 1 && !remember && calories === food.calories && protein === food.protein && sugar === food.sugar && addedSugar === food.addedSugar;
+            if (nothing) { out.push(`Couldn’t do: work out what to change about ${foodShort(food)}.`); continue; }
+            const newCount = count && count > 0 && count <= 500 ? Math.round(count) : prev;
+            // Numbers they said are theirs: exact, no "est." — the estimated ones left over are said in the toast.
+            const estimate = anySaid ? false : !!food.estimate;
+            const keptEstimates = anySaid && food.estimate
+              ? (['protein', 'sugar'] as const).filter((k) => said[k] === null && food[k] !== null)
+              : [];
+            const portion = estimate ? (str(a.portion, 60).replace(/^\(|\)$/g, '') || food.portion || '') : '';
+            // My usual numbers for this food are never changed by a correction — unless I said to remember these.
+            const usual = remember ? undefined : food.usual ?? (isUsual(food) ? { calories: food.calories, protein: food.protein, sugar: food.sugar, addedSugar: food.addedSugar } : undefined);
+            // Calories they said replace the maths, so the "scaled from…" label goes (it would no longer be true).
+            if (said.calories !== null) scaledLabel = undefined;
+            await replaceFood(on, food.id, {
+              name: food.name, calories, protein, sugar, addedSugar, estimate, portion, count: newCount,
+              ...(scaledLabel ? { scaled: scaledLabel } : {}),
+              ...(amount ? { amount } : {}),
+              ...(remember ? { remember: new Date().toISOString() } : { edited: true, ...(usual ? { usual } : {}) }),
+            });
+            touch('food', on, food.id);
+            const after = { calories, protein, estimate };
+            const what = factor !== 1 && !anySaid
+              ? eatenSaid
+                ? `${cap(food.name)} changed to ${amount!.n}${amount!.unit.length <= 2 ? amount!.unit : ` ${amount!.unit}`}: ${foodNumbers(after)} (scaled from ${foodNumbers({ ...food, protein: null })})`
+                : `${cap(food.name)} updated to ${newCount}: ${foodNumbers(after)}`
+              : `${cap(food.name)}${newCount > 1 ? ` × ${newCount}` : ''} updated to ${foodNumbers(after, said.protein !== null || !food.estimate)}${food.estimate && !estimate ? ', exact now' : ''}`;
+            const kept = keptEstimates.length ? ` (${keptEstimates.join(' and ')} still estimated)` : '';
+            const mem = remember
+              ? ` I’ll use these numbers for ${food.name.toLowerCase()} from now on.`
+              : usual && food.calories !== null ? ` Your usual ${kcalText(usual.calories ?? food.calories)} cal for ${food.name.toLowerCase()} stays as it is.` : '';
+            out.push(`${what}${kept}${whichOne(food, targets.length === 1 ? found.matches.length : 1, on)}${on === day ? '' : ` on ${dateLabel(on)}`}.${mem}`);
+          }
           break;
         }
         case 'replace_food': {
           // "it was tea, not coffee": the same entry becomes the corrected food (its numbers as for any new food).
-          const date = correctDay(a.date, 'a food');
+          const date = correctDay(a, 'change a food');
           if (!date) break;
-          const { food, several } = await findFood(date, a.id, a.oldName ?? a.name);
+          const found = await findFoods(date, a, a.oldName ?? a.name);
+          const food = found.matches[0];
+          const on = found.date;
           const name = str(a.name, 60);
-          if (!food) { out.push(`Couldn’t do: find ${str(a.oldName) ? `“${str(a.oldName)}”` : 'that food'} in the foods for ${dateLabel(date)}, so nothing was swapped.`); break; }
-          if (!name) { out.push(`Couldn’t do: swap ${foodTitle(food, several)}, because I didn’t catch what it should be.`); break; }
-          const knownFood = known.find((f) => foodKey(f.name) === foodKey(name)) ?? null;
+          if (!food) { out.push(`Couldn’t do: find ${str(a.oldName) ? `“${str(a.oldName)}”` : 'that food'} in the foods for ${dateLabel(on)}, so nothing was swapped.`); break; }
+          if (!name) { out.push(`Couldn’t do: swap ${foodShort(food)}, because I didn’t catch what it should be.`); break; }
+          const knownFood = known.find((f) => sameFood(f.name, name)) ?? null;
           let estimated = false;
           const pick = (v: unknown, max: number) => {
             const n = num(v);
@@ -750,29 +998,37 @@ async function runActions(
             estimated = true;
             return n;
           };
-          const next = knownFood
+          const said = { calories: stated.calories ?? (numbers.has(num(a.calories) ?? NaN) ? num(a.calories) : null) };
+          const next = knownFood && said.calories === null
             ? { name: knownFood.name, calories: knownFood.calories, protein: knownFood.protein, sugar: knownFood.sugar, addedSugar: knownFood.addedSugar }
-            : { name, calories: stated.calories ?? pick(a.calories, 3000), protein: stated.protein ?? pick(a.protein, 300), sugar: pick(a.sugar, 300), addedSugar: pick(a.addedSugar, 300) };
+            : { name, calories: said.calories ?? pick(a.calories, 3000), protein: stated.protein ?? pick(a.protein, 300), sugar: pick(a.sugar, 300), addedSugar: pick(a.addedSugar, 300) };
           if (next.sugar !== null && next.addedSugar !== null && next.addedSugar > next.sugar) next.addedSugar = next.sugar;
           const portion = estimated ? str(a.portion, 60).replace(/^\(|\)$/g, '') : '';
-          await replaceFood(date, food.id, { ...next, estimate: estimated, portion });
-          touch('food', date, food.id);
-          out.push(
-            `Changed ${foodTitle(food, several)} to ${next.name}${next.calories === null ? '' : `, ${estimated ? 'about ' : ''}${kcalText(next.calories)} cal`}${portion ? ` (${portion})` : ''}.`,
-          );
+          await replaceFood(on, food.id, { ...next, estimate: estimated, portion });
+          touch('food', on, food.id);
+          out.push(`Changed ${foodShort(food)}${whichOne(food, found.matches.length, on)} to ${next.name}, ${foodNumbers({ ...next, estimate: estimated }, false)}${portion ? ` (${portion})` : ''}${on === day ? '' : ` on ${dateLabel(on)}`}.`);
           break;
         }
         case 'remove_food': {
-          const date = correctDay(a.date, 'a food');
+          // "delete the cookie entry", "take off the pasta from Monday", "delete both cookies".
+          const date = correctDay(a, 'delete a food');
           if (!date) break;
-          const { food, several } = await findFood(date, a.id, a.name);
-          if (!food) { out.push(`Couldn’t do: find ${str(a.name) ? `“${str(a.name)}”` : 'that food'} in the foods for ${dateLabel(date)}, so nothing was taken off.`); break; }
-          await deleteFood(date, food.id);
-          out.push(`Removed: ${foodTitle(food, several)}${date === day ? '' : ` from ${dateLabel(date)}`}.`);
+          const found = await findFoods(date, a, a.name);
+          const on = found.date;
+          if (!found.matches.length) { out.push(`Couldn’t do: find ${str(a.name) ? `“${str(a.name)}”` : 'that food'} in the foods for ${dateLabel(on)}, so nothing was deleted.`); break; }
+          const all = wantsAll(a.all) && found.matches.length > 1;
+          const targets = all ? found.matches : found.matches.slice(0, 1);
+          for (const f of targets) await deleteFood(on, f.id);
+          const where = on === day ? '' : ` from ${dateLabel(on)}`;
+          out.push(
+            all
+              ? `Deleted ${targets.length === 2 ? 'both' : `all ${targets.length}`}${where}: ${targets.map((f) => `${foodShort(f)} (${timeOf(f.createdAt)})`).join(' and ')}.`
+              : `Deleted: ${foodShort(targets[0])}${whichOne(targets[0], found.matches.length, on)}${where}.`,
+          );
           break;
         }
         case 'remove_todo': {
-          const date = correctDay(a.date, 'a to-do');
+          const date = todoDay(a, 'delete a to-do');
           if (!date) break;
           const todo = await findTodo(date, a.id, a.text);
           if (!todo) { out.push(`Couldn’t do: find ${str(a.text) ? `“${str(a.text)}”` : 'that to-do'} in the to-dos for ${dateLabel(date)}, so nothing was taken off.`); break; }
@@ -781,7 +1037,7 @@ async function runActions(
           break;
         }
         case 'update_todo': {
-          const date = correctDay(a.date, 'a to-do');
+          const date = todoDay(a, 'change a to-do');
           if (!date) break;
           const todo = await findTodo(date, a.id, a.oldText);
           const text = str(a.text);

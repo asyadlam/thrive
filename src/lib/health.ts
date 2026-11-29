@@ -44,6 +44,14 @@ export type FoodLog = {
    * estimate, but not my usual portion either, so it's never remembered as this food's numbers.
    */
   scaled?: string;
+  /** How much was eaten, when it's known as an amount (portion maths): lets a later "make it 100 grams" rescale. */
+  amount?: { n: number; unit: string };
+  /** Changed afterwards by a correction: its numbers aren't remembered as this food's usual ones. */
+  edited?: true;
+  /** Its numbers from before a correction, when they were my usual ones for this food (those stay remembered). */
+  usual?: { calories: number | null; protein: number | null; sugar: number | null; addedSugar: number | null };
+  /** "Remember this instead": these numbers become this food's usual ones. */
+  remember?: string;
 };
 
 export const PORTION_MAX = 60;
@@ -241,6 +249,14 @@ export function healthDayFromBackup(raw: unknown): HealthDay | null {
             createdAt: isIsoTime(f.createdAt) ? f.createdAt : created,
             ...(typeof f.count === 'number' && Number.isInteger(f.count) && f.count > 1 && f.count <= 50 ? { count: f.count } : {}),
             ...(typeof f.scaled === 'string' && f.scaled.trim() ? { scaled: f.scaled.trim().slice(0, PORTION_MAX) } : {}),
+            ...(f.amount && typeof f.amount === 'object' && typeof (f.amount as { n?: unknown }).n === 'number' && typeof (f.amount as { unit?: unknown }).unit === 'string'
+              ? { amount: { n: (f.amount as { n: number }).n, unit: (f.amount as { unit: string }).unit.slice(0, 12) } }
+              : {}),
+            ...(f.edited === true ? { edited: true as const } : {}),
+            ...(f.usual && typeof f.usual === 'object' && typeof (f.usual as { calories?: unknown }).calories === 'number'
+              ? { usual: ((u: Record<string, unknown>) => ({ calories: u.calories as number, protein: typeof u.protein === 'number' ? u.protein : null, sugar: typeof u.sugar === 'number' ? u.sugar : null, addedSugar: typeof u.addedSugar === 'number' ? u.addedSugar : null }))(f.usual as Record<string, unknown>) }
+              : {}),
+            ...(f.remember === true || (typeof f.remember === 'string' && f.remember) ? { remember: typeof f.remember === 'string' ? f.remember.slice(0, 40) : '1970-01-01T00:00:00.000Z' } : {}),
             ...(f.estimate === true
               ? { estimate: true as const, ...(typeof f.portion === 'string' && f.portion.trim() ? { portion: f.portion.trim().slice(0, PORTION_MAX) } : {}) }
               : {}),

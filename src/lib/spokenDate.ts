@@ -141,6 +141,46 @@ export function resolveSpokenDate(words: string, today: string, screenDay = toda
   return null;
 }
 
+/**
+ * A day already lived (for "the same pasta as on Monday", "delete the cookie from yesterday"): "yesterday",
+ * "the day before yesterday", "3 days ago", "last week", "Monday" / "last Monday" (the most recent one before the
+ * day on screen), "the 15th" (the most recent 15th), "November 20th" (this year's, or last year's if it's ahead).
+ * "Today", "this morning", "earlier" are the day on screen; "tomorrow" is the day after it. Null if it isn't a day.
+ */
+export function resolvePastDate(words: string, today: string, screenDay = today): string | null {
+  const t = ` ${words.toLowerCase().replace(/[’`]/g, "'").replace(/[^a-z0-9'/ ]+/g, ' ').replace(/\s+/g, ' ').trim()} `;
+  if (/ day before yesterday /.test(t)) return addDays(screenDay, -2);
+  if (/ (yesterday|last night) /.test(t)) return addDays(screenDay, -1);
+  if (/ tomorrow /.test(t)) return addDays(screenDay, 1);
+  if (/ (today|tonight|this (morning|afternoon|evening)|earlier|at (breakfast|lunch|dinner)) /.test(t)) return screenDay;
+  const ago = t.match(/ (\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|a couple(?: of)?|a few|couple|few) (day|week)s? ago /);
+  if (ago) {
+    const n = toNumber(ago[1]);
+    if (n !== null) return addDays(screenDay, -(ago[2] === 'week' ? 7 * n : n));
+  }
+  if (/ last week /.test(t)) return addDays(screenDay, -7);
+  const wd = t.match(/ (sunday|monday|tuesday|wednesday|thursday|friday|saturday) /);
+  if (wd) {
+    const back = ((at(screenDay).getDay() - WEEKDAYS.indexOf(wd[1]) + 7) % 7) || 7;
+    return addDays(screenDay, -back);
+  }
+  const ahead = resolveSpokenDate(words, today, screenDay);
+  const nth = / (?:on )?the (\d{1,2})(?:st|nd|rd|th)? /.test(t) && !new RegExp(` ${MONTH_RE} `).test(t);
+  if (!ahead) return null;
+  if (ahead <= screenDay) return ahead;
+  const d = at(ahead);
+  if (nth) {
+    // "the 15th": the most recent one, a month back
+    for (let i = 1; i <= 12; i++) {
+      const back = makeDay(new Date(d.getFullYear(), d.getMonth() - i, 1).getFullYear(), new Date(d.getFullYear(), d.getMonth() - i, 1).getMonth() + 1, d.getDate());
+      if (back && back <= screenDay) return back;
+    }
+    return null;
+  }
+  const lastYear = makeDay(d.getFullYear() - 1, d.getMonth() + 1, d.getDate());
+  return lastYear && lastYear <= screenDay ? lastYear : null;
+}
+
 /** "Tuesday, December 15" (with the year when it isn't this year). */
 export function fullDate(k: string, today: string): string {
   const d = at(k);
