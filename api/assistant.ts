@@ -11,16 +11,17 @@
       context: { page: string, today: 'YYYY-MM-DD', day: 'YYYY-MM-DD', days: {...}, medications: [...] } }
   Reply: { say: string, ask: boolean, actions: Action[], unplaced: string[], cannot: string[] }   or   { error: <code> } with a matching HTTP status.
 
-  Uses the same provider settings and key as Talk about this (CHAT_BASE_URL, CHAT_MODEL, TRANSCRIPTION_API_KEY),
-  and the same optional ALLOWED_ORIGINS / Redis daily-limit settings.
+  Always on Groq (openai/gpt-oss-120b) with TRANSCRIPTION_API_KEY. It never reads CHAT_API_KEY / CHAT_BASE_URL /
+  CHAT_MODEL: those are Talk's own OpenAI settings. Same optional ALLOWED_ORIGINS / Redis daily-limit settings.
 */
 
 const env = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env;
 
 function providerConfig() {
   return {
-    baseUrl: (env.CHAT_BASE_URL || 'https://api.groq.com/openai/v1').replace(/\/+$/, ''),
-    model: env.CHAT_MODEL || 'openai/gpt-oss-120b',
+    // Fixed on Groq: CHAT_BASE_URL / CHAT_MODEL belong to Talk's OpenAI setup and must never move this.
+    baseUrl: 'https://api.groq.com/openai/v1',
+    model: 'openai/gpt-oss-120b',
     apiKey: env.TRANSCRIPTION_API_KEY || '',
   };
 }

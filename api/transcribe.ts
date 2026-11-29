@@ -18,9 +18,8 @@
    TRANSCRIPTION_API_KEY    no default. Set it in Vercel → Project → Settings → Environment Variables.
                             It is only ever read here, on the server, and never sent to the browser.
 
-   Punctuation pass: uses the same chat model and settings as Talk about this (api/talk.ts):
-   CHAT_BASE_URL            default: https://api.groq.com/openai/v1
-   CHAT_MODEL               default: openai/gpt-oss-120b
+   Punctuation pass: always Groq's openai/gpt-oss-120b with TRANSCRIPTION_API_KEY. It never reads CHAT_API_KEY /
+   CHAT_BASE_URL / CHAT_MODEL (those are Talk's own OpenAI settings).
 
    Optional:
    ALLOWED_ORIGINS          extra sites allowed to call this, comma-separated (e.g. a custom domain:
@@ -40,8 +39,9 @@ function providerConfig() {
 
 function chatConfig() {
   return {
-    baseUrl: (env.CHAT_BASE_URL || 'https://api.groq.com/openai/v1').replace(/\/+$/, ''),
-    model: env.CHAT_MODEL || 'openai/gpt-oss-120b',
+    // Fixed on Groq: CHAT_BASE_URL / CHAT_MODEL belong to Talk's OpenAI setup and must never move this.
+    baseUrl: 'https://api.groq.com/openai/v1',
+    model: 'openai/gpt-oss-120b',
     apiKey: env.TRANSCRIPTION_API_KEY || '', // the same Groq key as dictation and Talk about this
   };
 }

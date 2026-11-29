@@ -19,24 +19,114 @@
 */
 
 /* ============================== CHAT PROVIDER CONFIG (the one place to change it) ==============================
-   Any provider with an OpenAI-style  POST {BASE_URL}/chat/completions  API works.
+   Only Talk uses this. Ask Thrive (/api/assistant) and dictation (/api/transcribe) stay on Groq, untouched.
 
-   CHAT_BASE_URL            default: https://api.groq.com/openai/v1
-   CHAT_MODEL               default: openai/gpt-oss-120b
-                            (llama-3.3-70b-versatile was shut down by Groq on 16 Aug 2026 for free and developer
-                            accounts — calls to it fail. Groq names openai/gpt-oss-120b as its replacement.)
-   TRANSCRIPTION_API_KEY    the SAME Groq key dictation already uses. No new key. Only read here, on the server.
+   With CHAT_API_KEY set (Vercel environment variable only — never in code, the repo or the browser):
+     CHAT_API_KEY             the OpenAI API key, read only here, on the server
+     CHAT_BASE_URL            default: https://api.openai.com/v1
+     CHAT_MODEL               default: gpt-5-mini
+   Without CHAT_API_KEY, Talk runs exactly as before on Groq (openai/gpt-oss-120b, with TRANSCRIPTION_API_KEY,
+   the same Groq key dictation uses). So removing CHAT_API_KEY reverses the switch, and a missing key never
+   breaks Talk.
 
    Optional (shared with /api/transcribe): ALLOWED_ORIGINS, UPSTASH_REDIS_REST_URL / _TOKEN (or KV_REST_API_URL / _TOKEN).
    ================================================================================================================ */
 const env = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env;
 
-function providerConfig() {
-  return {
-    baseUrl: (env.CHAT_BASE_URL || 'https://api.groq.com/openai/v1').replace(/\/+$/, ''),
-    model: env.CHAT_MODEL || 'openai/gpt-oss-120b',
-    apiKey: env.TRANSCRIPTION_API_KEY || '', // same Groq account key as dictation; no default, on purpose
+type Provider = { name: 'openai' | 'groq'; baseUrl: string; model: string; apiKey: string };
+
+function providerConfig(): Provider {
+  const key = (env.CHAT_API_KEY || '').trim();
+  if (key) {
+    return {
+      name: 'openai',
+      baseUrl: (env.CHAT_BASE_URL || 'https://api.openai.com/v1').trim().replace(/\/+$/, ''),
+      model: (env.CHAT_MODEL || 'gpt-5-mini').trim(),
+      apiKey: key,
+    };
+  }
+  // The Groq setup Talk has always used (fixed here on purpose, so CHAT_BASE_URL / CHAT_MODEL left behind for
+  // OpenAI can't send a wrong model to Groq after the key is removed).
+  return { name: 'groq', baseUrl: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b', apiKey: env.TRANSCRIPTION_API_KEY || '' };
+}
+
+/** OpenAI reasoning models (GPT-5 family, o-series): they think before answering, and that thinking uses tokens. */
+const isReasoningModel = (p: Provider) => p.name === 'openai' && /(^|\/)(gpt-5|o\d)/i.test(p.model);
+
+/**
+ * One chat request, shaped for the provider. Reasoning stays low and its tokens never squeeze out the reply;
+ * a parameter the model rejects (e.g. temperature) is dropped and the request sent again, so a picky model never
+ * turns into an error for the person. Returns the HTTP response text and status, or throws on network/timeout.
+ */
+async function chatCall(
+  provider: Provider,
+  messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
+  temperature: number,
+): Promise<{ ok: boolean; status: number; raw: string }> {
+  const reasoning = isReasoningModel(provider);
+  const body: Record<string, unknown> = {
+    model: provider.model,
+    messages,
+    // Reasoning models only allow their default temperature: not sent at all.
+    ...(reasoning ? {} : { temperature }),
+    // A reasoning model's budget covers its thinking AND the reply, so it gets much more room.
+    max_completion_tokens: reasoning ? 6000 : 1024,
+    ...(reasoning ? { reasoning_effort: 'low' } : {}),
+    // GPT-OSS on Groq: keep its short thinking out of the reply.
+    ...(provider.name === 'groq' ? { reasoning_effort: 'low', include_reasoning: false } : {}),
   };
+  let last = { ok: false, status: 0, raw: '' };
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const res = await fetch(`${provider.baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${provider.apiKey}`, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
+    });
+    const raw = await res.text().catch(() => '');
+    last = { ok: res.ok, status: res.status, raw };
+    if (res.ok) {
+      // All the room went on thinking and nothing came out: once more, with the least thinking.
+      if (reasoning && body.reasoning_effort !== 'minimal' && emptyBecauseOfLength(raw)) {
+        body.reasoning_effort = 'minimal';
+        continue;
+      }
+      return last;
+    }
+    if (res.status !== 400) return last;
+    const bad = rejectedParam(raw, body);
+    if (!bad) return last;
+    console.error(`[talk] provider rejected a parameter, sending without it: param=${bad} model=${provider.model}`);
+    delete body[bad];
+    // max_completion_tokens not known by an older OpenAI-style API: the older name.
+    if (bad === 'max_completion_tokens') body.max_tokens = reasoning ? 6000 : 1024;
+  }
+  return last;
+}
+
+/** Which optional parameter a 400 error complains about (only ones that are safe to leave out). */
+function rejectedParam(raw: string, body: Record<string, unknown>): string | null {
+  const optional = ['temperature', 'reasoning_effort', 'include_reasoning', 'max_completion_tokens', 'max_tokens', 'top_p'];
+  let param = '';
+  let message = '';
+  try {
+    const err = (JSON.parse(raw) as { error?: { param?: unknown; message?: unknown } }).error ?? {};
+    param = typeof err.param === 'string' ? err.param : '';
+    message = typeof err.message === 'string' ? err.message : '';
+  } catch {
+    message = raw;
+  }
+  if (param && optional.includes(param) && param in body) return param;
+  return optional.find((p) => p in body && new RegExp(`['"\`]?${p}['"\`]?`).test(message)) ?? null;
+}
+
+function emptyBecauseOfLength(raw: string): boolean {
+  try {
+    const c = (JSON.parse(raw) as { choices?: Array<{ message?: { content?: unknown }; finish_reason?: unknown }> }).choices?.[0];
+    return c?.finish_reason === 'length' && !(typeof c.message?.content === 'string' && c.message.content.trim());
+  } catch {
+    return false;
+  }
 }
 
 const DAILY_LIMIT = 200; // companion requests per visitor IP per day (UTC); one conversation is up to ~21
@@ -121,34 +211,26 @@ const THERAPY_TALK =
 
 /** Asks once more for the same reply in the friend voice, without the therapy phrases. Null if that fails. */
 async function rewriteWithoutTherapyTalk(
-  provider: { baseUrl: string; model: string; apiKey: string },
+  provider: Provider,
   chat: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
   draft: string,
-  isGptOss: boolean,
 ): Promise<string | null> {
   try {
-    const res = await fetch(`${provider.baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${provider.apiKey}`, 'content-type': 'application/json' },
-      body: JSON.stringify({
-        model: provider.model,
-        messages: [
-          ...chat,
-          { role: 'assistant', content: draft },
-          {
-            role: 'system',
-            content:
-              'Rewrite your last reply so it sounds like their close friend, not a trained listener: same meaning, same length or shorter, but with none of the banned therapy phrases ("it sounds like", "it\'s understandable", "it\'s okay to feel", "that must be hard", "be kind to yourself", "take a deep breath" and similar). Keep any SPROUT line at the end exactly as it was. Output only the rewritten reply.',
-          },
-        ],
-        temperature: 0.8,
-        max_completion_tokens: 1024,
-        ...(isGptOss ? { reasoning_effort: 'low', include_reasoning: false } : {}),
-      }),
-      signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
-    });
+    const res = await chatCall(
+      provider,
+      [
+        ...chat,
+        { role: 'assistant', content: draft },
+        {
+          role: 'system',
+          content:
+            'Rewrite your last reply so it sounds like their close friend, not a trained listener: same meaning, same length or shorter, but with none of the banned therapy phrases ("it sounds like", "it\'s understandable", "it\'s okay to feel", "that must be hard", "be kind to yourself", "take a deep breath" and similar). Keep any SPROUT line at the end exactly as it was. Output only the rewritten reply.',
+        },
+      ],
+      0.8,
+    );
     if (!res.ok) return null;
-    const data = (await res.json()) as { choices?: Array<{ message?: { content?: unknown } }> };
+    const data = JSON.parse(res.raw) as { choices?: Array<{ message?: { content?: unknown } }> };
     const text = data.choices?.[0]?.message?.content;
     return typeof text === 'string' && text.trim() ? text.trim().replace(/^(companion|assistant)\s*:\s*/i, '') : null;
   } catch {
@@ -482,30 +564,17 @@ export async function POST(request: Request): Promise<Response> {
       });
   }
 
-  const isGptOss = /(^|\/)gpt-oss/i.test(provider.model);
-  let res: Response;
+  let res: { ok: boolean; status: number; raw: string };
   try {
-    res = await fetch(`${provider.baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${provider.apiKey}`, 'content-type': 'application/json' },
-      body: JSON.stringify({
-        model: provider.model,
-        messages: chat,
-        // a little livelier for the opening (so it varies), lively for chat, steady for summaries
-        temperature: mode === 'open' ? 0.9 : mode === 'summary' ? 0.3 : 0.8,
-        max_completion_tokens: 1024,
-        // GPT-OSS models think before answering: keep that short and out of the reply.
-        ...(isGptOss ? { reasoning_effort: 'low', include_reasoning: false } : {}),
-      }),
-      signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
-    });
+    // a little livelier for the opening (so it varies), lively for chat, steady for summaries
+    res = await chatCall(provider, chat, mode === 'open' ? 0.9 : mode === 'summary' ? 0.3 : 0.8);
   } catch (err) {
     const why = err instanceof Error && err.name === 'TimeoutError' ? 'timeout' : 'network';
-    console.error(`[talk] provider unreachable: ${why} mode=${mode} model=${provider.model}`);
+    console.error(`[talk] provider unreachable: ${why} mode=${mode} provider=${provider.name} model=${provider.model}`);
     return fail('provider_error', 502, { providerCode: why });
   }
 
-  const raw = await res.text().catch(() => '');
+  const raw = res.raw;
   if (!res.ok) {
     const providerCode = logProviderError({ mode, model: provider.model, status: res.status, body: raw, apiKey: provider.apiKey });
     const debug = { providerStatus: res.status, providerCode };
@@ -530,7 +599,7 @@ export async function POST(request: Request): Promise<Response> {
   }
   if (mode !== 'summary' && THERAPY_TALK.test(reply)) {
     // One rewrite in the friend voice (the first reply is still used if this fails).
-    const again = await rewriteWithoutTherapyTalk(provider, chat, reply, isGptOss);
+    const again = await rewriteWithoutTherapyTalk(provider, chat, reply);
     if (again) reply = again;
   }
   if (mode === 'close') {

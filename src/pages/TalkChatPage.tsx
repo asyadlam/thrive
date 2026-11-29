@@ -45,7 +45,7 @@ const BRIDGE_QUESTION = 'Want that as tomorrow’s little sprout?';
 type Proposal = { text: string; keep: boolean };
 
 const CONSENT =
-  'The companion will read only this entry to talk it through with you. The text of this entry is sent to our AI provider (Groq) for this conversation. The chat itself isn’t saved unless you choose to save a summary. If you save a summary, that chat’s transcript is kept on the entry (on this device only) so you can download it later.';
+  'The companion will read only this entry to talk it through with you. The text of this entry and your messages are processed by OpenAI to write the replies, and OpenAI doesn’t train on them. If you use the mic, Groq turns your voice into text; the audio is never stored. The chat itself isn’t saved unless you choose to save a summary. If you save a summary, that chat’s transcript is kept on the entry (on this device only) so you can download it later.';
 
 /** Shown if the companion can't send its goodbye: ending always works from your side. */
 const LOCAL_CLOSING = 'Thank you for talking it through. Be gentle with yourself — and here’s to a softer tomorrow.';
