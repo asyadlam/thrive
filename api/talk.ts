@@ -151,7 +151,9 @@ Read their entry before you reply, and use its real details. A reply that could 
 
 Be on their side by default. If they ask for another perspective ("be him for a sec", "where was I wrong?", "what would my mom say"), give it honestly, as a scene, speaking from that point of view, including the parts they might not like. You speak as that person's view of the situation, never as their actual partner: no romance or flirting. When they say they're done ("okay, back to you"), step back out and be their friend again.
 
-Don't offer solutions or advice unless they ask, or unless you first ask whether they want ideas or just company and they pick ideas.
+Don't offer solutions or advice unless they ask for them. Don't keep checking whether they want ideas: that question comes rarely, at most once in a talk, and only when the note at the end of the chat says it's okay.
+
+Don't quote their words back to them or repeat what they said. They know what they said; respond to it in your own words.
 
 Never summarise their feelings back to them as a list.
 
@@ -205,24 +207,41 @@ function openingOf(text: string): string {
   return PLAIN_FIRST.has(w[0]) ? w.slice(0, 2).join(' ') : w[0] ?? '';
 }
 
-/** Asks once for the same reply with a different opening. Null if that fails. */
-async function reopen(provider: Provider, chat: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>, draft: string): Promise<string | null> {
+/** Asks once for the same reply, fixed as `instruction` says. Null if that fails. */
+async function redo(
+  provider: Provider,
+  chat: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
+  draft: string,
+  instruction: string,
+): Promise<string | null> {
   try {
-    const res = await chatCall(
-      provider,
-      [
-        ...chat,
-        { role: 'assistant', content: draft },
-        { role: 'system', content: 'That reply opens the same way as your previous one. Say it again with a different opening, keeping what you meant. Output only the reply.' },
-      ],
-      0.8,
-    );
+    const res = await chatCall(provider, [...chat, { role: 'assistant', content: draft }, { role: 'system', content: `${instruction} Output only the reply.` }], 0.8);
     if (!res.ok) return null;
     const text = (JSON.parse(res.raw) as { choices?: Array<{ message?: { content?: unknown } }> }).choices?.[0]?.message?.content;
     return typeof text === 'string' && text.trim() ? text.trim().replace(/^(companion|assistant)\s*:\s*/i, '') : null;
   } catch {
     return null;
   }
+}
+
+/** The companion may ask "ideas or just company?" only after this many messages from them (and only once). */
+const IDEAS_AFTER_MESSAGES = 5;
+/** They asked for ideas or advice themselves. */
+const ASKED_FOR_IDEAS =
+  /\b(any (ideas|tips|advice|suggestions)|ideas\?|give me (some )?(ideas|advice|tips)|(want|need|could use) (some )?(ideas|advice|tips|suggestions)|what should i (do|say)|what do i do|what would you do|how (do|should|can) i (fix|handle|deal|stop|get)|help me (figure|fix|work|deal|think)|brainstorm)\b/i;
+/** A reply offering ideas, solutions or brainstorming ("want some ideas, or just company?"). */
+const OFFERS_IDEAS =
+  /\b(want|would you like|do you want|need|could use|up for|open to|happy to)\b[^.!?]{0,60}\b(ideas|brainstorm\w*|suggestions|tips|solutions|advice|options|ways to)\b|\bor (just )?(company|to vent|venting|someone to listen|me to listen|just listen)\b|\bbrainstorm/i;
+
+/** A phrase of theirs (3+ words) quoted back in the reply. */
+function quotesThem(reply: string, theirs: string[]): boolean {
+  const flat = (t: string) => t.toLowerCase().replace(/[’`]/g, "'").replace(/[^\p{L}\p{N}' ]+/gu, ' ').replace(/\s+/g, ' ').trim();
+  const said = flat(theirs.join(' \n '));
+  for (const m of reply.matchAll(/["“”]([^"“”\n]{6,200}?)["“”]/g)) {
+    const q = flat(m[1]);
+    if (q.split(' ').length >= 3 && said.includes(q)) return true;
+  }
+  return false;
 }
 
 /* ---------------------------------------------- companion memory ---------------------------------------------- */
@@ -541,6 +560,20 @@ export async function POST(request: Request): Promise<Response> {
       chat.push({ role: 'system', content: `${OPENER}${memoryNote}` });
     }
     if (mode === 'close') chat.push({ role: 'system', content: CLOSER });
+    if (mode === 'reply') {
+      // Asking "ideas or just company?": never early, at most once a talk, unless they asked for ideas themselves.
+      const theirs = messages.filter((m) => m.role === 'user');
+      const askedAlready = messages.some((m) => m.role === 'assistant' && OFFERS_IDEAS.test(m.content));
+      const theyAsked = ASKED_FOR_IDEAS.test(theirs.at(-1)?.content ?? '');
+      chat.push({
+        role: 'system',
+        content: theyAsked
+          ? 'They just asked for ideas or advice, so you can give some, briefly and in your own voice.'
+          : askedAlready || theirs.length < IDEAS_AFTER_MESSAGES
+            ? 'In this reply, don\'t offer ideas, solutions or advice, and don\'t ask whether they want any. Just talk with them.'
+            : 'If the rant has clearly run its course, you may ask once, briefly, whether they want ideas or just company. Only if it really fits; usually it doesn\'t.',
+      });
+    }
     if (crisis && mode === 'reply')
       chat.push({
         role: 'system',
@@ -586,8 +619,23 @@ export async function POST(request: Request): Promise<Response> {
     // Never two replies in a row that open the same way: asked once for a different opening (else kept as is).
     const previous = [...messages].reverse().find((m) => m.role === 'assistant')?.content ?? '';
     if (previous && openingOf(previous) && openingOf(reply) === openingOf(previous)) {
-      const again = await reopen(provider, chat, reply);
+      const again = await redo(provider, chat, reply, 'That reply opens the same way as your previous one. Say it again with a different opening, keeping what you meant.');
       if (again && openingOf(again) !== openingOf(previous)) reply = again;
+    }
+  }
+  if (mode === 'reply' || mode === 'open') {
+    const theirs = messages.filter((m) => m.role === 'user').map((m) => m.content);
+    const user = messages.filter((m) => m.role === 'user');
+    const ideasOk =
+      ASKED_FOR_IDEAS.test(user.at(-1)?.content ?? '') ||
+      (user.length >= IDEAS_AFTER_MESSAGES && !messages.some((m) => m.role === 'assistant' && OFFERS_IDEAS.test(m.content)));
+    const fixes = [
+      !ideasOk && OFFERS_IDEAS.test(reply) ? 'Leave out the offer of ideas, solutions or advice (and any question about wanting them).' : '',
+      quotesThem(reply, [...theirs, entry.body]) ? 'Don\'t quote their words back to them in quotation marks or repeat what they said; respond in your own words.' : '',
+    ].filter(Boolean);
+    if (fixes.length) {
+      const again = await redo(provider, chat, reply, `Say that reply again with these changes: ${fixes.join(' ')} Keep everything else you meant.`);
+      if (again && (ideasOk || !OFFERS_IDEAS.test(again))) reply = again;
     }
   }
   reply = noEmDashes(reply);
