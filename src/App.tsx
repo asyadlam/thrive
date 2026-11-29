@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import Welcome from './pages/Welcome';
 import ResetPassword from './pages/ResetPassword';
+import SharedWishlist from './pages/SharedWishlist';
 import { SETTINGS_SYNCED } from './lib/settings';
 import { SYNCED_IN } from './lib/autoSync';
 import { WELCOME_EVENT, completeGoogleSignIn, finishRecovery, hasGooglePending, needsWelcome, recoveryAtLaunch } from './lib/cloud';
@@ -88,6 +89,8 @@ export default function App() {
     window.addEventListener(WELCOME_EVENT, show);
     return () => window.removeEventListener(WELCOME_EVENT, show);
   }, []);
+  // A shared wishlist link (/w#…) is for anyone: just the page, never the Welcome screen or the app around it.
+  if (pathname === '/w') return <SharedWishlist />;
   if (recovery) {
     return (
       <ResetPassword

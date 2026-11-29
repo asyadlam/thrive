@@ -1,10 +1,10 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { SAVE_FAILED } from '../lib/messages';
 import ConfirmDialog from './ConfirmDialog';
 import EmptyState from './EmptyState';
 import { formatShortDay, todayKey } from '../lib/journal';
 import { loadSettings } from '../lib/settings';
-import { wishlistPage, wishlistPageName, wishlistText } from '../lib/wishShare';
+import { wishlistLink, wishlistText } from '../lib/wishShare';
 import {
   LIST_ITEM_MAX,
   LIST_LINK_MAX,
@@ -121,13 +121,14 @@ export default function RichListItems({ list, kind, apply }: Props) {
   const [moneyError, setMoneyError] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState<ListItem | null>(null);
 
-  // The "Share as a page" file, built ahead of the tap whenever the wishlist changes.
-  const pageFile = useMemo(() => {
-    if (kind !== 'wishlist') return null;
-    const name = loadSettings().userName;
-    const html = wishlistPage(list.items, name);
-    return html ? new File([html], wishlistPageName(name), { type: 'text/html' }) : null;
-  }, [kind, list.items]);
+  // "Share as a page": a link made on request, cleared when the wishlist changes (it's a snapshot).
+  const [pageLink, setPageLink] = useState<string | null>(null);
+  const [making, setMaking] = useState(false);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    setPageLink(null);
+    setCopied(false);
+  }, [list.items]);
 
   // Still wanted / to do: newest first. Got / done: most recently got first.
   const open = list.items.filter((i) => !i.checked).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -211,32 +212,30 @@ export default function RichListItems({ list, kind, apply }: Props) {
    * Share as a page: one small, pretty page of the wishlist (names are the links; no addresses showing), sent
    * through the share sheet as a file. Where files can't be shared, it's saved to the device instead.
    */
-  function sharePage() {
-    const ready = pageFile;
-    if (!ready) return setMessage('Nothing to share yet.');
-    // The share sheet is opened straight away in the tap itself — nothing is built or waited for first — so
-    // phones that only allow sharing right at the tap (iPhone) open it on the first tap.
-    if (typeof navigator.share === 'function' && navigator.canShare?.({ files: [ready] })) {
-      navigator.share({ files: [ready] }).catch((err: unknown) => {
-        if (err instanceof DOMException && err.name === 'AbortError') return; // closed the share sheet
-        savePage(ready);
-      });
-      return;
+  async function makeLink() {
+    setMaking(true);
+    setCopied(false);
+    try {
+      const made = await wishlistLink(list.items, loadSettings().userName);
+      if (!made) setMessage('Nothing to share yet.');
+      setPageLink(made);
+    } catch {
+      setMessage('Couldn’t make the link just now. Please try again.');
+    } finally {
+      setMaking(false);
     }
-    savePage(ready);
   }
 
-  /** No file sharing here: save the page, ready to send or open. */
-  function savePage(file: File) {
-    const url = URL.createObjectURL(file);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = file.name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
-    setMessage(`Saved as ${file.name} — send it or open it to see the page.`);
+  async function copyLink() {
+    if (!pageLink) return;
+    const ok = await copyText(pageLink);
+    setCopied(ok);
+    if (!ok) setMessage('Couldn’t copy on this device — press and hold the link to copy it.');
+  }
+
+  function shareLink() {
+    if (!pageLink || typeof navigator.share !== 'function') return;
+    navigator.share({ url: pageLink }).catch(() => undefined); // closed the share sheet: nothing to do
   }
 
   async function remove() {
@@ -399,14 +398,9 @@ export default function RichListItems({ list, kind, apply }: Props) {
         </p>
         <div className="rich-list-actions">
           {kind === 'wishlist' && (
-            <>
-              <button type="button" className="btn-secondary btn-small" onClick={() => void share()}>
-                Share wishlist
-              </button>
-              <button type="button" className="btn-secondary btn-small" onClick={sharePage}>
-                Share as a page
-              </button>
-            </>
+            <button type="button" className="btn-secondary btn-small" onClick={() => void share()}>
+              Share wishlist
+            </button>
           )}
           {editing !== 'new' && (
             <button type="button" className="btn-secondary btn-small" onClick={() => start('new')}>
@@ -458,6 +452,38 @@ export default function RichListItems({ list, kind, apply }: Props) {
             )}
           </ul>
         </div>
+      )}
+
+      {kind === 'wishlist' && open.length > 0 && (
+        <section className="wish-link-card" aria-labelledby="wish-link-heading">
+          <h3 id="wish-link-heading">Share as a page</h3>
+          <p className="hint">A link to a pretty page of what you still want, grouped by price, with the names linking to each item.</p>
+          {!pageLink ? (
+            <button type="button" className="btn-secondary btn-small" onClick={() => void makeLink()} disabled={making}>
+              {making ? 'Making your link…' : 'Make a link'}
+            </button>
+          ) : (
+            <>
+              <div className="wish-link-row">
+                <input className="input" readOnly value={pageLink} aria-label="Your wishlist link" onFocus={(e) => e.target.select()} />
+                <button type="button" className="btn-primary btn-small" onClick={() => void copyLink()}>
+                  {copied ? 'Copied' : 'Copy'}
+                </button>
+              </div>
+              <div className="wish-link-actions">
+                {typeof navigator.share === 'function' && (
+                  <button type="button" className="saving-toggle" onClick={shareLink}>
+                    Share link
+                  </button>
+                )}
+                <a className="saving-toggle" href={pageLink} target="_blank" rel="noopener noreferrer">
+                  See the page
+                </a>
+              </div>
+              <p className="hint">The link shows your wishlist as it is now. After changes, make a new one. Nothing is stored online: everything is inside the link.</p>
+            </>
+          )}
+        </section>
       )}
 
       {confirmReset && (

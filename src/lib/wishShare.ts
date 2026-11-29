@@ -1,5 +1,5 @@
 /*
-  Sharing the wishlist: as clean plain text (for WhatsApp, Messages, email) or as one small, pretty page.
+  Sharing the wishlist: as clean plain text (for WhatsApp, Messages, email) or as a link to one small, pretty page.
   Both show only what I still want (anything marked "Got it" is left out), grouped by price band —
   Under $100, $100 to $200, Over $200, No price yet — cheapest first inside each band (no-price ones A to Z).
   Links are cleaned for sharing only (tracking bits removed, Amazon shortened); the stored link never changes.
@@ -114,78 +114,74 @@ export function wishlistText(items: ListItem[], name = ''): string | null {
   return lines.join('\n');
 }
 
-const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+/* ------------------------------------------- a link to a page ------------------------------------------- */
 
-/**
- * One small page in Thrive's style (cream, sage, white rounded cards): the title, the same bands, and each item's
- * name, price and note. The name is the link (opening in a new tab); no web address is shown anywhere.
- */
-export function wishlistPage(items: ListItem[], name = ''): string | null {
-  const list = sharedList(items, name);
-  if (!list) return null;
-  const sections = list.bands
-    .map(
-      (band) => `
-    <section>
-      <h2>${esc(band.title)}</h2>
-      <ul>${band.items
-        .map(
-          (item) => `
-        <li>
-          <div class="row">
-            ${item.link ? `<a class="name" href="${esc(item.link)}" target="_blank" rel="noopener noreferrer">${esc(item.name)}<span class="go" aria-hidden="true">↗</span></a>` : `<span class="name">${esc(item.name)}</span>`}
-            ${item.price ? `<span class="price">${esc(item.price)}</span>` : ''}
-          </div>
-          ${item.note ? `<p class="note">${esc(item.note)}</p>` : ''}
-        </li>`,
-        )
-        .join('')}
-      </ul>
-    </section>`,
-    )
-    .join('');
-  return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(list.title)}</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
-<style>
-  :root { --cream: #FAF6EF; --ink: #43523C; --soft: #7A8A72; --sage: #6B9E7A; --deep: #4A7356; --tint: #E4EDDC; --stone: #E8DCC8; }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; background: var(--cream); color: var(--ink); }
-  body { font-family: Nunito, ui-rounded, system-ui, -apple-system, "Segoe UI", sans-serif; line-height: 1.45; -webkit-text-size-adjust: 100%; }
-  main { max-width: 560px; margin: 0 auto; padding: 40px 16px 56px; }
-  h1 { margin: 0 0 6px; font-size: 1.9rem; font-weight: 800; letter-spacing: -0.01em; }
-  .lead { margin: 0 0 28px; color: var(--soft); }
-  h2 { margin: 28px 0 12px; font-size: 1rem; font-weight: 800; color: var(--deep); text-transform: uppercase; letter-spacing: 0.06em; }
-  ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
-  li { background: #fff; border-radius: 18px; padding: 14px 16px; box-shadow: 0 4px 18px rgba(67, 82, 60, 0.06), 0 1px 3px rgba(67, 82, 60, 0.05); }
-  .row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-  .name { font-size: 1.05rem; font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
-  a.name { color: var(--deep); text-decoration: underline; text-decoration-color: var(--sage); text-decoration-thickness: 2px; text-underline-offset: 3px; }
-  a.name:hover, a.name:focus-visible { color: var(--ink); }
-  .go { font-size: 0.85em; margin-left: 4px; text-decoration: none; display: inline-block; color: var(--sage); }
-  .price { flex: none; font-weight: 800; color: var(--deep); background: var(--tint); border-radius: 999px; padding: 2px 10px; }
-  .note { margin: 6px 0 0; color: var(--soft); font-size: 0.95rem; }
-  footer { margin-top: 36px; text-align: center; color: var(--soft); font-size: 0.85rem; }
-</style>
-</head>
-<body>
-<main>
-  <h1>${esc(list.title)}</h1>
-  <p class="lead">Tap a name to see the item.</p>${sections}
-  <footer>♡</footer>
-</main>
-</body>
-</html>
-`;
+/*
+  The page link carries the wishlist inside it (after the "#"), squeezed small: nothing is stored on a server
+  and nobody needs an account to open it. The part after "#" never even leaves the browser that opens it.
+  It's a snapshot: a change to the wishlist needs a new link.
+*/
+
+/** What the link carries (short keys keep it short). */
+export type SharedPage = { t: string; b: [string, [string, string, string, string][]][] };
+
+const toB64url = (bytes: Uint8Array) => {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+};
+const fromB64url = (text: string) => {
+  const bin = atob(text.replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+};
+
+async function squeeze(bytes: Uint8Array, mode: 'deflate' | 'inflate'): Promise<Uint8Array> {
+  const stream = new Blob([bytes]).stream().pipeThrough(mode === 'deflate' ? new CompressionStream('deflate-raw') : new DecompressionStream('deflate-raw'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-/** A file name for the page: "asyas-wishlist.html" / "my-wishlist.html". */
-export function wishlistPageName(name: string): string {
-  const base = name.trim() ? `${name.trim()}s-wishlist` : 'my-wishlist';
-  return `${base.toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '') || 'my-wishlist'}.html`;
+/** The link to a page showing the wishlist (null if there's nothing I still want). */
+export async function wishlistLink(items: ListItem[], name = ''): Promise<string | null> {
+  const list = sharedList(items, name);
+  if (!list) return null;
+  const data: SharedPage = { t: list.title, b: list.bands.map((band) => [band.title, band.items.map((i) => [i.name, i.price, i.note, i.link])]) };
+  const raw = new TextEncoder().encode(JSON.stringify(data));
+  let payload: string;
+  try {
+    payload = `z${toB64url(await squeeze(raw, 'deflate'))}`; // squeezed (most browsers)
+  } catch {
+    payload = `p${toB64url(raw)}`; // a browser without compression: plain
+  }
+  return `${window.location.origin}/w#${payload}`;
+}
+
+/** Reads a page link's "#…" back into the wishlist; null if it isn't a valid one. Links stay http(s) only. */
+export async function readWishlistLink(hash: string): Promise<SharedPage | null> {
+  try {
+    const h = hash.replace(/^#/, '');
+    const bytes = h[0] === 'z' ? await squeeze(fromB64url(h.slice(1)), 'inflate') : h[0] === 'p' ? fromB64url(h.slice(1)) : null;
+    if (!bytes) return null;
+    const v = JSON.parse(new TextDecoder().decode(bytes)) as Partial<SharedPage>;
+    if (typeof v.t !== 'string' || !Array.isArray(v.b)) return null;
+    const text = (x: unknown, max: number) => (typeof x === 'string' ? x.slice(0, max) : '');
+    const safeLink = (x: unknown) => {
+      const t = text(x, 600);
+      try {
+        const u = new URL(t);
+        return u.protocol === 'https:' || u.protocol === 'http:' ? u.toString() : '';
+      } catch {
+        return '';
+      }
+    };
+    return {
+      t: text(v.t, 80),
+      b: v.b.slice(0, 4).flatMap((band) =>
+        Array.isArray(band) && Array.isArray(band[1])
+          ? [[text(band[0], 40), band[1].slice(0, 300).filter(Array.isArray).map((i) => [text(i[0], 140), text(i[1], 30), text(i[2], 200), safeLink(i[3])] as [string, string, string, string])] as [string, [string, string, string, string][]]]
+          : [],
+      ),
+    };
+  } catch {
+    return null;
+  }
 }
