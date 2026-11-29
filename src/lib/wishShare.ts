@@ -99,12 +99,16 @@ function sharedList(items: ListItem[], name: string): Shared | null {
  * Plain text: the title, then each band with a blank line before it, each item as "♡ Name — $45 (note)" with its
  * cleaned link alone on the next line (so it stays tappable), and a blank line between items.
  */
+/** The little sparkles on either side of each price band's name in the shared text. */
+const BAND_SPARKLES = '✨✨';
+
 export function wishlistText(items: ListItem[], name = ''): string | null {
   const list = sharedList(items, name);
   if (!list) return null;
   const lines: string[] = [list.title];
   for (const band of list.bands) {
-    lines.push('', band.title);
+    // Each price band: its name framed by sparkles ("✨✨ Under $100 ✨✨"), a blank line, then its items.
+    lines.push('', '', `${BAND_SPARKLES} ${band.title} ${BAND_SPARKLES}`, '');
     band.items.forEach((item, k) => {
       if (k > 0) lines.push(''); // the list breathes: never two items directly on top of each other
       lines.push(`♡ ${item.name}${item.price ? ` — ${item.price}` : ''}${item.note ? ` (${item.note})` : ''}`);
