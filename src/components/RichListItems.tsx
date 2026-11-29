@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { SAVE_FAILED } from '../lib/messages';
 import ConfirmDialog from './ConfirmDialog';
 import EmptyState from './EmptyState';
@@ -121,6 +121,14 @@ export default function RichListItems({ list, kind, apply }: Props) {
   const [moneyError, setMoneyError] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState<ListItem | null>(null);
 
+  // The "Share as a page" file, built ahead of the tap whenever the wishlist changes.
+  const pageFile = useMemo(() => {
+    if (kind !== 'wishlist') return null;
+    const name = loadSettings().userName;
+    const html = wishlistPage(list.items, name);
+    return html ? new File([html], wishlistPageName(name), { type: 'text/html' }) : null;
+  }, [kind, list.items]);
+
   // Still wanted / to do: newest first. Got / done: most recently got first.
   const open = list.items.filter((i) => !i.checked).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const done = list.items.filter((i) => i.checked).sort((a, b) => (b.doneAt ?? b.updatedAt).localeCompare(a.doneAt ?? a.updatedAt));
@@ -203,30 +211,32 @@ export default function RichListItems({ list, kind, apply }: Props) {
    * Share as a page: one small, pretty page of the wishlist (names are the links; no addresses showing), sent
    * through the share sheet as a file. Where files can't be shared, it's saved to the device instead.
    */
-  async function sharePage() {
-    const name = loadSettings().userName;
-    const html = wishlistPage(list.items, name);
-    if (!html) return setMessage('Nothing to share yet.');
-    const fileName = wishlistPageName(name);
-    const file = new File([html], fileName, { type: 'text/html' });
-    if (typeof navigator.share === 'function' && navigator.canShare?.({ files: [file] })) {
-      try {
-        await navigator.share({ files: [file], title: fileName.replace(/\.html$/, '').replace(/-/g, ' ') });
-        return;
-      } catch (err) {
+  function sharePage() {
+    const ready = pageFile;
+    if (!ready) return setMessage('Nothing to share yet.');
+    // The share sheet is opened straight away in the tap itself — nothing is built or waited for first — so
+    // phones that only allow sharing right at the tap (iPhone) open it on the first tap.
+    if (typeof navigator.share === 'function' && navigator.canShare?.({ files: [ready] })) {
+      navigator.share({ files: [ready] }).catch((err: unknown) => {
         if (err instanceof DOMException && err.name === 'AbortError') return; // closed the share sheet
-      }
+        savePage(ready);
+      });
+      return;
     }
-    // No file sharing here: save the page, ready to send or open.
+    savePage(ready);
+  }
+
+  /** No file sharing here: save the page, ready to send or open. */
+  function savePage(file: File) {
     const url = URL.createObjectURL(file);
     const a = document.createElement('a');
     a.href = url;
-    a.download = fileName;
+    a.download = file.name;
     document.body.appendChild(a);
     a.click();
     a.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
-    setMessage(`Saved as ${fileName} — send it or open it to see the page.`);
+    setMessage(`Saved as ${file.name} — send it or open it to see the page.`);
   }
 
   async function remove() {
@@ -393,7 +403,7 @@ export default function RichListItems({ list, kind, apply }: Props) {
               <button type="button" className="btn-secondary btn-small" onClick={() => void share()}>
                 Share wishlist
               </button>
-              <button type="button" className="btn-secondary btn-small" onClick={() => void sharePage()}>
+              <button type="button" className="btn-secondary btn-small" onClick={sharePage}>
                 Share as a page
               </button>
             </>
