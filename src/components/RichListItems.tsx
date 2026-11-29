@@ -4,6 +4,7 @@ import ConfirmDialog from './ConfirmDialog';
 import EmptyState from './EmptyState';
 import { formatShortDay, todayKey } from '../lib/journal';
 import { loadSettings } from '../lib/settings';
+import { wishlistPage, wishlistPageName, wishlistText } from '../lib/wishShare';
 import {
   LIST_ITEM_MAX,
   LIST_LINK_MAX,
@@ -70,47 +71,6 @@ const doneDay = (iso: string) => {
 function readAmount(text: string): number | null {
   const n = Number(text.trim().replace(/^\$/, '').replace(',', '.'));
   return Number.isFinite(n) && n > 0 && n < 10_000_000 ? Math.round(n * 100) / 100 : null;
-}
-
-/** The price bands a shared wishlist is grouped into, in this order (only bands with items are shared). */
-const BANDS = [
-  { title: 'Under $100', has: (n: number | null) => n !== null && n < 100 },
-  { title: '$100 to $200', has: (n: number | null) => n !== null && n >= 100 && n <= 200 },
-  { title: 'Over $200', has: (n: number | null) => n !== null && n > 200 },
-  { title: 'No price yet', has: (n: number | null) => n === null },
-];
-
-/** "Asya's wishlist 🎁" when I've set a name, otherwise "My wishlist 🎁". */
-function wishlistTitle(name: string): string {
-  const n = name.trim();
-  if (!n) return 'My wishlist 🎁';
-  return `${n}${/s$/i.test(n) ? "'" : "'s"} wishlist 🎁`;
-}
-
-/**
- * The wishlist as clean plain text to send (WhatsApp, Messages, email): a title, then one section per price
- * band that has items — Under $100, $100 to $200, Over $200, No price yet — each item as
- * "♡ Name — $45 (note)" (a plain text heart, not an emoji), cheapest first (no-price ones A to Z), with its link alone on the next line so it stays
- * tappable. Only what I still want: anything marked "Got it" is left out. Nothing else, no markdown.
- */
-export function wishlistText(items: ListItem[], name = ''): string | null {
-  const wanted = items.filter((i) => !i.checked && i.text.trim());
-  if (wanted.length === 0) return null;
-  const priced = wanted.map((i) => ({ i, n: priceAmount(i.price) }));
-  const lines: string[] = [wishlistTitle(name)];
-  for (const band of BANDS) {
-    const inBand = priced
-      .filter((p) => band.has(p.n))
-      .sort((a, b) => (a.n ?? 0) - (b.n ?? 0) || a.i.text.localeCompare(b.i.text, undefined, { sensitivity: 'base' }));
-    if (!inBand.length) continue;
-    lines.push('', band.title);
-    for (const { i, n } of inBand) {
-      const price = n !== null ? dollars(n) : i.price?.trim() || '';
-      lines.push(`♡ ${i.text.trim()}${price ? ` — ${price}` : ''}${i.note?.trim() ? ` (${i.note.trim()})` : ''}`);
-      if (i.link?.trim()) lines.push(`   ${i.link.trim()}`);
-    }
-  }
-  return lines.join('\n');
 }
 
 /** Copies text, with an older-browser fallback. Resolves false if nothing worked. */
@@ -237,6 +197,36 @@ export default function RichListItems({ list, kind, apply }: Props) {
       }
     }
     setMessage((await copyText(text)) ? 'Copied — paste it wherever you like.' : "Couldn't copy your wishlist on this device.");
+  }
+
+  /**
+   * Share as a page: one small, pretty page of the wishlist (names are the links; no addresses showing), sent
+   * through the share sheet as a file. Where files can't be shared, it's saved to the device instead.
+   */
+  async function sharePage() {
+    const name = loadSettings().userName;
+    const html = wishlistPage(list.items, name);
+    if (!html) return setMessage('Nothing to share yet.');
+    const fileName = wishlistPageName(name);
+    const file = new File([html], fileName, { type: 'text/html' });
+    if (typeof navigator.share === 'function' && navigator.canShare?.({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file], title: fileName.replace(/\.html$/, '').replace(/-/g, ' ') });
+        return;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return; // closed the share sheet
+      }
+    }
+    // No file sharing here: save the page, ready to send or open.
+    const url = URL.createObjectURL(file);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    setMessage(`Saved as ${fileName} — send it or open it to see the page.`);
   }
 
   async function remove() {
@@ -399,9 +389,14 @@ export default function RichListItems({ list, kind, apply }: Props) {
         </p>
         <div className="rich-list-actions">
           {kind === 'wishlist' && (
-            <button type="button" className="btn-secondary btn-small" onClick={() => void share()}>
-              Share wishlist
-            </button>
+            <>
+              <button type="button" className="btn-secondary btn-small" onClick={() => void share()}>
+                Share wishlist
+              </button>
+              <button type="button" className="btn-secondary btn-small" onClick={() => void sharePage()}>
+                Share as a page
+              </button>
+            </>
           )}
           {editing !== 'new' && (
             <button type="button" className="btn-secondary btn-small" onClick={() => start('new')}>
