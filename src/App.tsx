@@ -27,6 +27,7 @@ import DailySprout from './pages/DailySprout';
 import Learn from './pages/Learn';
 import Settings from './pages/Settings';
 import MemoryPage from './pages/MemoryPage';
+import FoodMemoryPage from './pages/FoodMemoryPage';
 import Help from './pages/Help';
 import Privacy from './pages/Privacy';
 
@@ -168,6 +169,7 @@ export default function App() {
         <Route path="learn/:id" element={<LessonPage />} />
         <Route path="settings" element={<Settings />} />
         <Route path="settings/memory" element={<MemoryPage />} />
+        <Route path="settings/food-memory" element={<FoodMemoryPage />} />
         <Route path="help" element={<Help />} />
         <Route path="privacy" element={<Privacy />} />
         <Route path="*" element={<Navigate to="/" replace />} />

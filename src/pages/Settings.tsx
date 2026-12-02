@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { listSavedFoods } from '../lib/foodMemory';
+import { useDataVersion } from '../lib/dataEvents';
 import AccountSection from '../components/AccountSection';
 import { Link } from 'react-router-dom';
 import PageShell from '../components/PageShell';
@@ -20,6 +22,13 @@ const OPTIONS: Companion[] = [...PET_KINDS, 'none'];
 export default function Settings() {
   const [settings, setSettings] = useState<AppSettings>(loadSettings);
   const [status, setStatus] = useState<'idle' | 'saved' | 'error'>('idle');
+  const [savedFoods, setSavedFoods] = useState<number | null>(null);
+  const version = useDataVersion();
+  useEffect(() => {
+    listSavedFoods()
+      .then((f) => setSavedFoods(f.length))
+      .catch(() => setSavedFoods(null));
+  }, [version]);
 
   function update(next: Partial<AppSettings>) {
     const merged = { ...settings, ...next };
@@ -172,6 +181,15 @@ export default function Settings() {
           />
         </label>
         {!settings.showHealth && <p className="hint">Off: it doesn't appear anywhere. Anything you logged earlier stays saved.</p>}
+        <Link to="/settings/food-memory" className="list-link settings-row-link">
+          <span className="list-link-title">Food memory</span>
+          <span className="settings-row-end">
+            {savedFoods !== null && <span className="settings-row-count">{savedFoods === 1 ? '1 food' : `${savedFoods} foods`}</span>}
+            <span className="quick-action-arrow" aria-hidden="true">
+              ›
+            </span>
+          </span>
+        </Link>
       </section>
 
       <TargetsSection settings={settings} update={update} />

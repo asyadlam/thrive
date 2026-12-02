@@ -148,7 +148,7 @@ export function resolveSpokenDate(words: string, today: string, screenDay = toda
  * "Today", "this morning", "earlier" are the day on screen; "tomorrow" is the day after it. Null if it isn't a day.
  */
 export function resolvePastDate(words: string, today: string, screenDay = today): string | null {
-  const t = ` ${words.toLowerCase().replace(/[’`]/g, "'").replace(/[^a-z0-9'/ ]+/g, ' ').replace(/\s+/g, ' ').trim()} `;
+  const t = ` ${words.toLowerCase().replace(/[’`]/g, "'").replace(/'s\b/g, '').replace(/[^a-z0-9'/ ]+/g, ' ').replace(/\s+/g, ' ').trim()} `;
   if (/ day before yesterday /.test(t)) return addDays(screenDay, -2);
   if (/ (yesterday|last night) /.test(t)) return addDays(screenDay, -1);
   if (/ tomorrow /.test(t)) return addDays(screenDay, 1);

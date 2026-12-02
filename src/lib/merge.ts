@@ -18,6 +18,7 @@ import {
   MEMORIES_STORE,
   HEALTH_STORE,
   MEDICATIONS_STORE,
+  FOOD_MEMORY_STORE,
   ROUTINE_STORE,
   WISHLIST_STORE,
   BUCKETLIST_STORE,
@@ -57,6 +58,7 @@ export type MergeCounts = {
   memories: number;
   health: number;
   medications: number;
+  foodMemory: number;
   measurementKinds: number;
   measurementValues: number;
   routine: number;
@@ -89,6 +91,7 @@ const zero = (): MergeCounts => ({
   memories: 0,
   health: 0,
   medications: 0,
+  foodMemory: 0,
   measurementKinds: 0,
   measurementValues: 0,
   routine: 0,
@@ -183,6 +186,7 @@ export async function planMerge(backup: CheckedBackup): Promise<MergePlan> {
   await flat(MEMORIES_STORE, backup.memories, 'memories'); // only notes whose id isn't here yet
   await flat(HEALTH_STORE, backup.health, 'health'); // a day already logged here is kept as it is
   await flat(MEDICATIONS_STORE, backup.medications, 'medications');
+  await flat(FOOD_MEMORY_STORE, backup.foodMemory, 'foodMemory');
   await flat(ROUTINE_STORE, backup.routine, 'routine');
   await flat(WISHLIST_STORE, backup.wishlist, 'wishlist');
   await flat(BUCKETLIST_STORE, backup.bucketlist, 'bucketlist');
@@ -377,6 +381,7 @@ export async function planSync(backup: CheckedBackup): Promise<SyncPlan> {
   await records(AFFIRMATIONS_STORE, backup.affirmations);
   await records(MEMORIES_STORE, backup.memories);
   await records(MEDICATIONS_STORE, backup.medications);
+  await records(FOOD_MEMORY_STORE, backup.foodMemory);
   await records(ROUTINE_STORE, backup.routine);
   // Lists, measurements and journeys: the newer version's own fields, items from both.
   await records<UserList>(LISTS_STORE, backup.lists, (mine, theirs) => {
@@ -427,6 +432,8 @@ export async function deviceHasOwnData(): Promise<boolean> {
     HEALTH_STORE, MEDICATIONS_STORE,
   ];
   for (const store of stores) if ((await idbGetAll(store)).length > 0) return true;
+  // Food memory starts with three foods on every device: only foods added or changed here count.
+  if ((await idbGetAll<{ id: string; updatedAt: string; createdAt: string }>(FOOD_MEMORY_STORE)).some((f) => !f.id.startsWith('food-seed-') || f.updatedAt !== f.createdAt)) return true;
   const starters = new Set([...STARTER_LISTS.map((s) => s.id), 'list-todo']); // list-todo: the old empty To do list
   return (await idbGetAll<UserList>(LISTS_STORE)).some((l) => !starters.has(l.id) || (l.items?.length ?? 0) > 0);
 }
@@ -468,6 +475,7 @@ const LABELS: [keyof MergeCounts, string, string][] = [
   ['memories', 'companion memory note', 'companion memory notes'],
   ['health', 'Health Journey day', 'Health Journey days'],
   ['medications', 'medication/vitamin', 'medications/vitamins'],
+  ['foodMemory', 'saved food', 'saved foods'],
   ['measurementKinds', 'measurement', 'measurements'],
   ['measurementValues', 'measurement value', 'measurement values'],
   ['routine', 'routine entry', 'routine entries'],

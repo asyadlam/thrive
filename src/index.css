@@ -830,6 +830,19 @@ a.letter-main:focus-visible { outline: 2px solid var(--green-500); outline-offse
 .list-link:hover { border-color: var(--green-300); }
 .list-link:focus-visible { outline: 2px solid var(--green-500); outline-offset: 2px; }
 .list-link-title { overflow-wrap: anywhere; min-width: 0; }
+.settings-row-link { margin-top: 12px; }
+.settings-row-end { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.settings-row-count { color: var(--ink-soft, #6b6b6b); font-weight: 500; font-size: 0.95rem; }
+
+/* ---------- Food memory ---------- */
+.food-memory-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.food-memory-item { display: flex; align-items: center; gap: 8px; background: #fff; border: 1px solid var(--sand); border-radius: 14px; padding: 10px 12px 10px 16px; }
+.food-memory-text { flex: 1; min-width: 0; text-align: left; background: none; border: 0; padding: 0; font: inherit; color: var(--ink); cursor: pointer; display: flex; flex-direction: column; gap: 2px; }
+.food-memory-name { font-weight: 600; overflow-wrap: anywhere; }
+.food-memory-line { font-size: 0.9rem; color: var(--ink-soft, #6b6b6b); overflow-wrap: anywhere; }
+.food-form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
+.food-form-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 0.9rem; font-weight: 600; }
+.food-form-grid .food-form-wide { grid-column: 1 / -1; }
 .list-actions { display: flex; gap: 8px; margin-bottom: 16px; }
 .list-actions .btn-danger-outline { min-height: 40px; }
 .list-rename { margin-bottom: 16px; }

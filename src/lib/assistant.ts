@@ -6,9 +6,10 @@
 */
 import { isValidDayKey } from './calendar';
 import { ONE_YEAR_DAYS, daysBetween, fullDate, resolvePastDate, resolveSpokenDate } from './spokenDate';
-import { beginUndo, endUndo, noteCreated, type UndoSnapshot } from './undo';
+import { beginUndo, endUndo, noteCreated, noteRecord, type UndoSnapshot } from './undo';
 import { closest, kShorthand, likeness, negated, numbersIn, ordinal, spelledAlike } from './voiceText';
-import { MEDICATIONS_STORE } from './db';
+import { FOOD_MEMORY_STORE, MEDICATIONS_STORE } from './db';
+import { findSavedFood, listSavedFoods, saveFood, type SavedFood } from './foodMemory';
 import { LIMITS, MOODS, getQuickEntry, todayKey, type Mood } from './journal';
 import { INTENTION_MAX, MED_NAME_MAX, MED_TIMING_MAX, addMedication, getHealthDay, listMedications, type FoodLog, type Medication } from './health';
 import { notifyDataChanged } from './dataEvents';
@@ -19,7 +20,6 @@ import {
   dayName,
   allFoodNames,
   foodKey,
-  knownFoods,
   deleteFood,
   deleteTodo,
   moveTodo,
@@ -100,7 +100,8 @@ async function buildContext(page: string, day: string, recent: RecentItem[]) {
     if (foods.length) earlierDays.push({ date: key, weekday: new Date(`${key}T12:00:00`).toLocaleDateString('en-US', { weekday: 'long' }), foods });
   }
   const meds = await listMedications();
-  const known = await knownFoods().catch(() => [] as FoodLog[]);
+  // Food memory: my saved foods with my exact numbers for one portion (never learned from estimates).
+  const known = (await listSavedFoods().catch(() => [] as SavedFood[])).map(asKnown);
   const foodNames = await allFoodNames().catch(() => [] as string[]);
   return {
     context: {
@@ -113,7 +114,7 @@ async function buildContext(page: string, day: string, recent: RecentItem[]) {
       days,
       earlierDays,
       medications: meds.map((m) => ({ id: m.id, name: m.name, usualTime: m.timing })),
-      knownFoods: known.map((f) => ({ name: f.name, calories: f.calories, protein: f.protein, sugar: f.sugar, addedSugar: f.addedSugar })),
+      knownFoods: known.map((f) => ({ name: f.name, portion: f.portion ?? '', calories: f.calories, protein: f.protein, sugar: f.sugar, addedSugar: f.addedSugar })),
       recent: recentItems,
       foodNamesBefore: foodNames,
     },
@@ -183,6 +184,8 @@ export async function askAssistant(
   heldBefore: HeldEntry | null = null,
   recent: RecentItem[] = [],
 ): Promise<AssistantResult> {
+  const latestWords = chat.at(-1)?.content ?? '';
+  const quoted = `“${str(latestWords, 120)}${latestWords.length > 120 ? '…' : ''}”`;
   const { context, medications, known, foodNames } = await buildContext(page, day, recent);
   let res: Response;
   try {
@@ -192,13 +195,23 @@ export async function askAssistant(
       body: JSON.stringify({ messages: chat, context }),
       signal,
     });
-  } catch {
-    throw new AssistantError('I couldn’t connect just now. Please try again in a moment.');
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    console.warn('[Ask Thrive] could not reach /api/assistant', { said: latestWords, error: err });
+    throw new AssistantError(`Couldn’t do: ${quoted}, because I couldn’t connect just now. Nothing was changed, so try again in a moment.`);
   }
-  const data = (await res.json().catch(() => null)) as { say?: unknown; actions?: unknown; ask?: unknown; unplaced?: unknown; cannot?: unknown; lang?: unknown; error?: unknown } | null;
+  const data = (await res.json().catch(() => null)) as { say?: unknown; actions?: unknown; ask?: unknown; unplaced?: unknown; cannot?: unknown; lang?: unknown; error?: unknown; debug?: unknown } | null;
   if (!res.ok || !data) {
+    // The real reason goes to this device's console (for debugging); the toast says what couldn't be done.
+    console.warn('[Ask Thrive] request failed', { said: latestWords, status: res.status, error: data?.error ?? 'no reply', modelOutput: data?.debug ?? null });
     throw new AssistantError(
-      data?.error === 'daily_limit' ? 'That’s all the help I can give today. Everything still works by hand.' : 'Something went wrong on my side. Please try again.',
+      data?.error === 'daily_limit'
+        ? 'That’s all the help I can give today. Everything still works by hand.'
+        : data?.error === 'provider_busy'
+          ? `Couldn’t do: ${quoted}, because Ask Thrive is busy right now. Nothing was changed, so try again in a minute.`
+          : data?.error === 'unreadable'
+            ? `Couldn’t place: ${quoted}. Nothing was changed. Try saying it another way, or one part at a time.`
+            : `Couldn’t do: ${quoted} just now. Nothing was changed, so try again in a moment.`,
     );
   }
   const actions = Array.isArray(data.actions) ? data.actions : [];
@@ -208,9 +221,17 @@ export async function askAssistant(
   const latest = chat.at(-1)?.content ?? '';
   // Every record written from here on is copied first, so the whole recording can be undone in one tap.
   beginUndo();
-  const run = actions.length ? await runActions(actions, said, medications, day, known, recent, foodNames, latest) : { lines: [], held: null, touched: [] };
+  let run: Awaited<ReturnType<typeof runActions>> = { lines: [], held: null, touched: [] };
+  try {
+    if (actions.length) run = await runActions(actions, said, medications, day, known, recent, foodNames, latest);
+  } catch (err) {
+    // Never reached normally (each action catches its own problems); whatever was saved before this stays saved.
+    console.error('[Ask Thrive] running the actions failed', { said: latest, actions, error: err });
+    run.lines.push(`Couldn’t do: part of ${quoted}. Anything above this was saved.`);
+  }
   const lines = run.lines;
   let held = run.held;
+  try {
 
   // "note: …" / "write down …" always reach the note, even if the assistant missed one.
   const noteNow = (await getQuickEntry(day))?.note ?? '';
@@ -230,7 +251,13 @@ export async function askAssistant(
     } else held = joinHeld(heldBefore, held);
   }
 
-  const undo = await endUndo();
+  } catch (err) {
+    console.error('[Ask Thrive] adding to the note failed', { said: latest, error: err });
+  }
+  const undo = await endUndo().catch((err) => {
+    console.error('[Ask Thrive] preparing Undo failed', err);
+    return null;
+  });
 
   // Anything heard that fits no field, or asked that can't be done here, is shown — nothing is dropped without a word.
   const strings = (v: unknown) => (Array.isArray(v) ? v.filter((u): u is string => typeof u === 'string' && !!u.trim()).slice(0, 10) : []);
@@ -300,6 +327,7 @@ const forDay = (d: string) => `for ${onDay(d)}`;
 function numbersSaid(text: string): Set<number> {
   const out = numbersIn(text);
   if (/\b(no|none|zero|without)\b|\bfree\b/i.test(text)) out.add(0); // "no sugar", "sugar-free"
+  if (/\btwice\b/i.test(text)) out.add(2); // "same pasta as yesterday, twice"
   return out;
 }
 
@@ -339,6 +367,14 @@ function statedNutrients(text: string): { calories: number | null; protein: numb
 }
 
 const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+
+/** The part of the request an action was about, in plain words ("the pasta", "“call grandma”"), for its toast. */
+function partName(a: Record<string, unknown>): string {
+  const food = str(a.name, 60) || str(a.oldName, 60);
+  if (food) return `the ${food.toLowerCase()}`;
+  const text = str(a.text, 60) || str(a.oldText, 60);
+  return text ? `“${text}”` : '';
+}
 
 /* ------------------------------------------ portion math ------------------------------------------ */
 
@@ -402,7 +438,7 @@ function portionMath(
     if (!match && whole === null) return { error: 'I couldn’t tell how much of it you had' };
     const ratio = match ? match[0] : whole!;
     const eatenLabel = match ? `, ${about}${match[1]}` : ` × ${whole}`;
-    return { ratio, base, eatenLabel, fromLabel: saidAny ? 'the whole' : `your usual ${knownFood!.name}`, ...(saidAny ? {} : { name: knownFood!.name }) };
+    return { ratio, base, eatenLabel, fromLabel: saidAny ? 'the whole' : `your usual ${knownFood!.portion || knownFood!.name}`, ...(saidAny ? {} : { name: knownFood!.name }) };
   }
 
   // Amounts: "150 g … I had 135 g", "per 100 g … I had 250 g".
@@ -432,6 +468,56 @@ function portionMath(
   return { ratio, base, eatenLabel: ` ${about}${label(eaten)}`, fromLabel: label(of), amount: { n: eaten.n, unit: eaten.unit ? eaten.unit.label : eaten.unitWord } };
 }
 const kcalText = (n: number) => n.toLocaleString();
+
+/** A saved food in the shape Ask Thrive works with (a food entry with my exact numbers for its portion). */
+const asKnown = (f: SavedFood): FoodLog & { updatedAt: string } => ({
+  id: f.id,
+  name: f.name,
+  calories: f.calories,
+  protein: f.protein,
+  sugar: f.sugar,
+  addedSugar: f.addedSugar,
+  ...(f.portion ? { portion: f.portion } : {}),
+  createdAt: f.createdAt,
+  updatedAt: f.updatedAt,
+});
+/** "Remember this instead", "use that from now on": the saved food's numbers may change. */
+const REMEMBER_WORDS = /\b(remember (this|that|it|these)( one| numbers)?( instead)?|from now on|(that'?s|it'?s|make (it|that)) my usual( now)?|save (it|this|that) (as|to) (my )?(usual|food memory))\b/i;
+
+/** Did they say the portion themselves ("a bowl of…", "two slices")? Else it was a typical serving I assumed. */
+function portionWasSaid(portion: string, said: string, flag: unknown): boolean {
+  if (flag === true) return true;
+  const t = said.toLowerCase();
+  const generic = new Set(['about', 'typical', 'serving', 'medium', 'regular', 'standard', 'cooked', 'with', 'cups', 'grams', 'one', 'piece']);
+  return portion
+    .toLowerCase()
+    .split(/[^a-z]+/)
+    .filter((w) => w.length >= 3 && !generic.has(w))
+    .some((w) => new RegExp(`\\b${w.replace(/(e?s)$/, '')}`).test(t));
+}
+
+/**
+ * A backup estimate for a food the main reply left without numbers (one portion). 'unknown' when it really
+ * can't tell what the food is; null when it couldn't be reached (then the food is logged and that's said).
+ */
+async function backupEstimate(name: string, portion: string): Promise<(Base & { portion: string }) | 'unknown' | null> {
+  try {
+    const res = await fetch('/api/assistant', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ estimate: { name, portion } }),
+    });
+    const v = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!res.ok || !v) return null;
+    if (v.known === false) return 'unknown';
+    const n = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? x : null);
+    const calories = n(v.calories);
+    if (calories === null) return null;
+    return { calories: Math.round(calories), protein: n(v.protein), sugar: n(v.sugar), addedSugar: n(v.addedSugar), portion: typeof v.portion === 'string' ? v.portion.slice(0, 60) : '' };
+  } catch {
+    return null;
+  }
+}
 
 /* ------------------------------------------ finding foods by name ------------------------------------------ */
 
@@ -610,10 +696,12 @@ async function runActions(
     const food = matches[0];
     if (!food) return false;
     const was = food.count && food.count > 1 ? food.count : 1;
-    const count = num(a.count);
-    const saidCount = count !== null && Number.isInteger(count) && count >= 1 && count <= 500 && numbers.has(count) ? count : null;
-    const f = num(a.fraction);
-    const share = f !== null && f > 0 && f < 1 ? [...fractionsSaid(latest).entries()].find(([v]) => Math.abs(v - f) < 0.011) ?? null : null;
+    const count = num(a.count) ?? (/\b(twice|double)\b/i.test(latest) ? 2 * was : null);
+    const saidCount = count !== null && Number.isInteger(count) && count >= 1 && count <= 500 && (numbers.has(count) || /\b(twice|double)\b/i.test(latest)) ? count : null;
+    // "but half", "twice": from what was sent, or straight from their words if it was left out.
+    const said = fractionsSaid(latest);
+    const f = num(a.fraction) ?? (said.size === 1 && saidCount === null && /\b(but|only|just)\b/i.test(latest) ? [...said.keys()][0] : null);
+    const share = f !== null && f > 0 && f < 1 ? [...said.entries()].find(([v]) => Math.abs(v - f) < 0.011) ?? null : null;
     const ratio = share ? share[0] : saidCount !== null ? saidCount / was : 1;
     const scale = (v: number | null, whole: boolean) => (v === null ? null : whole ? Math.round(v * ratio) : g1(v * ratio));
     const copy = {
@@ -635,12 +723,12 @@ async function runActions(
     const several = matches.length > 1 ? `; you had ${matches.length} that day, so I used the latest` : '';
     const where = to === day ? '' : ` ${forDay(to)}`;
     if (share) {
-      out.push(`${cap(copy.name)}, ${share[1]}: ${foodNumbers(copy)}${where} (${sameAs(from)}, scaled from ${food.calories === null ? 'the whole' : `${food.estimate ? 'about ' : ''}${kcalText(food.calories)} cal`}${several}).`);
+      out.push(`Copied: ${cap(copy.name)}, ${share[1]}: ${foodNumbers(copy)}${where} (${sameAs(from)}, scaled from ${food.calories === null ? 'the whole' : `${food.estimate ? 'about ' : ''}${kcalText(food.calories)} cal`}${several}).`);
     } else {
       const countLabel = copy.count > 1 ? ` × ${copy.count}` : '';
       const each = food.calories === null ? null : Math.round(food.calories / was);
       const fromLabel = ratio !== 1 && each !== null ? `, ${copy.count} × ${food.estimate ? 'about ' : ''}${kcalText(each)} cal` : '';
-      out.push(`${cap(copy.name)}${countLabel}, ${foodNumbers(copy)}${where} (${sameAs(from)}${fromLabel}${several}).`);
+      out.push(`Copied: ${cap(copy.name)}${countLabel}, ${foodNumbers(copy)}${where} (${sameAs(from)}${fromLabel}${several}).`);
     }
     return true;
   };
@@ -658,6 +746,34 @@ async function runActions(
     return n;
   };
   const talkedAboutSugar = /sugar/i.test(latest);
+  /**
+   * Food memory learns ONLY numbers they said: a new food with its stated numbers (blank stays blank), or — for
+   * "remember this instead" — new numbers for a saved one. Never an estimate. Undo covers it like any change.
+   */
+  const learn = async (name: string, portion: string, nums: Base, existing: FoodLog | null): Promise<SavedFood | null> => {
+    if (nums.calories === null && nums.protein === null && nums.sugar === null && nums.addedSugar === null) return null;
+    if (existing) {
+      await noteRecord(FOOD_MEMORY_STORE, existing.id);
+      const saved = await saveFood(
+        {
+          name: existing.name,
+          portion: portion || existing.portion || '',
+          calories: nums.calories ?? existing.calories,
+          protein: nums.protein ?? existing.protein,
+          sugar: nums.sugar ?? existing.sugar,
+          addedSugar: nums.addedSugar ?? existing.addedSugar,
+        },
+        existing.id,
+      );
+      const i = known.findIndex((k) => k.id === existing.id);
+      if (i >= 0) known[i] = asKnown(saved);
+      return saved;
+    }
+    const saved = await saveFood({ name: cap(name), portion, ...nums });
+    noteCreated(FOOD_MEMORY_STORE, saved.id);
+    known.push(asKnown(saved));
+    return saved;
+  };
 
   /** A day that may be changed, or null after saying why not. */
   const writable = (v: unknown): string | null => {
@@ -736,23 +852,28 @@ async function runActions(
           const date = writable(a.date);
           if (!date) break;
           const spokenName = str(a.name, 60);
-          if (!spokenName) { out.push('Couldn’t do: log that food, because I couldn’t tell what it was.'); break; }
+          if (!spokenName) { out.push('Which food was that? I couldn’t tell, so I didn’t log it. Say it again and I’ll add it.'); break; }
           // "I skipped lunch", "no coffee": a negated food is never logged.
           if (negated(latest, spokenName)) { out.push(`Didn’t log ${spokenName.toLowerCase()}, because you said you didn’t have it.`); break; }
           // A name already used before keeps its exact wording; a near miss ("barbells bar") becomes that name.
-          // "The same pasta as yesterday" (even if it came through as a new food): a copy of that entry, exact.
-          const ref = latest.match(/\bsame\b[^.!?]*?\b(?:as|from|like)\s+(?:i had\s+|on\s+)?((?:the day before )?yesterday|last night|this morning|earlier(?: today)?|(?:last |on )?(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday)|\d+ days ago|the \d{1,2}(?:st|nd|rd|th)?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w* \d{1,2}(?:st|nd|rd|th)?)/i);
-          if (ref) {
-            const from = resolvePastDate(ref[1], realToday, day);
-            if (from && (from !== day || /earlier|this morning/i.test(ref[1])) && (await copyFood(from, date, spokenName, a))) break;
+          // "The same pasta as yesterday", "carry over yesterday's pasta", "the pasta from yesterday, again": a copy of
+          // that entry with its exact numbers, even when it came through as a new food. Nothing like it there: said, never guessed.
+          const copyWords = /\b(same|copy|copied|carry|carried|bring|brought|repeat|repeated|again|that|those|leftovers?)\b|\b\w+'s\b/i;
+          // "…from yesterday", "…from Monday", "…from 3 days ago": a specific day's entry, which wins over Food memory.
+          const fromDay = /\bfrom (the day before yesterday|yesterday|last night|this morning|earlier( today)?|(last |this past )?(sunday|monday|tuesday|wednesday|thursday|friday|saturday)|\w+ days? ago|last week)\b/i;
+          const refDay = copyWords.test(latest.replace(/[’`]/g, "'")) || fromDay.test(latest) ? resolvePastDate(latest, realToday, day) : null;
+          if (refDay && date === day && (refDay < day || (refDay === day && /\b(earlier|this morning|at (breakfast|lunch))\b/i.test(latest)))) {
+            if (await copyFood(refDay, date, spokenName, a)) break;
+            out.push(`Couldn’t place: ${spokenName.toLowerCase()} from ${onDay(refDay)}. Nothing like it was logged on ${dateLabel(refDay)}, so nothing was copied.`);
+            break;
           }
           const sameName = foodNames.find((n) => foodKey(n) === foodKey(spokenName));
           // A near miss is a mishearing ("barbells bar"); "cookie" vs "cookies" is just the number, so it stays as said.
           const nearName = sameName || foodNames.some((n) => sameFood(n, spokenName)) ? null : closest(spokenName, foodNames, (n) => n, 0.85, spelledAlike);
-          const name = sameName ?? nearName ?? spokenName;
-          const matchedNote = nearName ? ` (matched to your “${nearName}”)` : '';
-          const knownFood = known.find((f) => sameFood(f.name, name)) ?? null;
-          const wantsEstimate = a.estimate === true;
+          // Food memory first, forgiving: "Bear Bell" = "Barebells bar", "my shortbread" = "Homemade allulose shortbread".
+          const knownFood = findSavedFood(known, spokenName) ?? findSavedFood(known, sameName ?? nearName ?? spokenName);
+          const name = knownFood?.name ?? sameName ?? nearName ?? spokenName;
+          const matchedNote = !knownFood && nearName ? ` (matched to your “${nearName}”)` : '';
           // Portion math: my numbers are for one amount, I ate another ("150 g is 60 cal, I had 135 g",
           // "half a Barebells bar"). Every number is scaled by the same ratio — exact, never an estimate.
           if (a.eaten || a.fraction !== undefined && a.fraction !== null) {
@@ -783,6 +904,8 @@ async function runActions(
             out.push(
               `${cap(food.name)}${eatenLabel}: ${nums.length ? nums.join(', ').replace(', (', ' (') : 'no numbers'} (scaled from ${fromLabel}${again})${date === day ? '' : ` ${forDay(date)}`}.`,
             );
+            // Their numbers for the stated amount ("150 g is 60 cal") are exact: kept in Food memory for next time.
+            if (!knownFood && fromLabel !== 'the whole' && (await learn(name, fromLabel, base, null))) out.push(`Saved ${cap(name)} (${fromLabel}) to your Food memory.`);
             break;
           }
           // A number of them ("three shortbread", "twelve cookies", "a dozen"): the numbers for ONE, times the count.
@@ -806,11 +929,11 @@ async function runActions(
             let est = false;
             if (!anyStated && knownFood) {
               per = { calories: knownFood.calories, protein: knownFood.protein, sugar: knownFood.sugar, addedSugar: knownFood.addedSugar };
-              how = `${count} × your usual ${knownFood.calories === null ? 'numbers' : `${kcalText(knownFood.calories)} cal`}`;
+              how = `your usual, ${count} × ${knownFood.calories === null ? `${knownFood.portion || 'one'}` : `${kcalText(knownFood.calories)} cal`}`;
             } else {
               const one = (v: unknown, max: number) => {
                 const n = num(v);
-                if (n === null || n < 0 || n > max || !wantsEstimate) return null;
+                if (n === null || n < 0 || n > max) return null;
                 est = true;
                 return n;
               };
@@ -820,6 +943,12 @@ async function runActions(
                 return one(a[k], max);
               };
               per = { calories: perOf('calories', 3000), protein: perOf('protein', 300), sugar: perOf('sugar', 300), addedSugar: perOf('addedSugar', 300) };
+              if (Object.values(per).some((v) => v === null)) {
+                const backup = await backupEstimate(name, str(a.portion, 60) || `1 ${name.toLowerCase().replace(/s$/, '')}`);
+                if (backup && backup !== 'unknown') {
+                  for (const k of ['calories', 'protein', 'sugar', 'addedSugar'] as const) if (per[k] === null && backup[k] !== null) { per[k] = backup[k]; est = true; }
+                }
+              }
               if (per.sugar !== null && per.addedSugar !== null && per.addedSugar > per.sugar) per.addedSugar = per.sugar;
               how = per.calories === null ? '' : `${est && statedNow.calories === null ? 'about ' : ''}${kcalText(Math.round(per.calories))} cal each`;
             }
@@ -844,44 +973,81 @@ async function runActions(
             out.push(`${cap(food.name)} × ${count}, ${calText}${note ? ` (${note})` : ''}${rep(date, food.name)}${date === day ? '' : ` ${forDay(date)}`}${matchedNote}.`);
             break;
           }
-          // A food logged before with my own numbers: those numbers, exactly (unless I said new ones now).
-          if (knownFood && wantsEstimate && stated.calories === null && stated.protein === null) {
+          const saidNum = (v: unknown) => {
+            const n = num(v);
+            return n !== null && numbers.has(n) ? n : null;
+          };
+          // My own numbers for this food, said now (kept exactly, never "est.").
+          const mine: Base = {
+            calories: stated.calories ?? saidNum(a.calories),
+            protein: stated.protein ?? saidNum(a.protein),
+            sugar: saidNum(a.sugar),
+            addedSugar: saidNum(a.addedSugar),
+          };
+          const saidSome = Object.values(mine).some((v) => v !== null);
+          // A food in Food memory, no numbers said now: the saved numbers for the saved portion, exactly.
+          if (knownFood && !saidSome) {
             const { calories, protein, sugar, addedSugar } = knownFood;
             const k = await addFood(date, { name: knownFood.name, calories, protein, sugar, addedSugar });
             if (k?.foods?.length) touch('food', date, k.foods.at(-1)!.id);
             await countSame(date, knownFood.name);
-            out.push(`Logged ${knownFood.name} (${calories === null ? 'no calories' : `${kcalText(calories)} cal`}${rep(date, knownFood.name)}) ${forDay(date)}, with your numbers from before.`);
+            const sugarBit = talkedAboutSugar && (sugar !== null || addedSugar !== null) ? `, ${sugar ?? '—'} g sugar (${addedSugar ?? '—'} g added)` : '';
+            out.push(`${knownFood.name}${knownFood.portion ? `, ${knownFood.portion}` : ''}, ${calories === null ? 'no calories' : `${kcalText(calories)} cal`}${sugarBit} (your usual${rep(date, knownFood.name)})${date === day ? '' : ` ${forDay(date)}`}.`);
             break;
           }
-          const knownValues = new Set([knownFood?.calories, knownFood?.protein, knownFood?.sugar, knownFood?.addedSugar].filter((v): v is number => v !== null && v !== undefined));
-          let estimated = false;
-          // A number I said (or my own from before) is kept exactly; anything else only as a marked estimate.
-          const pick = (v: unknown, max: number, forced: number | null) => {
-            if (forced !== null) return forced;
-            const n = num(v);
-            if (n === null) return null;
-            if (numbers.has(n) || knownValues.has(n)) return n;
-            if (!wantsEstimate || n < 0 || n > max) return null;
-            estimated = true;
-            return n;
+          // Everything I didn't say is estimated: from the reply, else from a backup estimate. Never left blank.
+          const fill = (k: keyof Base, max: number): number | null => {
+            if (mine[k] !== null) return mine[k];
+            if (knownFood && knownFood[k] !== null) return knownFood[k]; // the rest of my usual numbers
+            const n = num(a[k]);
+            return n !== null && n >= 0 && n <= max ? n : null;
           };
-          const calories = pick(a.calories, 3000, stated.calories);
-          const protein = pick(a.protein, 300, stated.protein);
-          const sugar = pick(a.sugar, 300, null);
-          let addedSugar = pick(a.addedSugar, 300, null);
-          if (estimated && sugar !== null && addedSugar !== null && addedSugar > sugar) addedSugar = sugar;
-          const portion = estimated ? str(a.portion, 60).replace(/^\(|\)$/g, '') : '';
+          const got: Base = { calories: fill('calories', 3000), protein: fill('protein', 300), sugar: fill('sugar', 300), addedSugar: fill('addedSugar', 300) };
+          let portion = str(a.portion, 60).replace(/^\(|\)$/g, '');
+          if (Object.values(got).some((v) => v === null)) {
+            const backup = await backupEstimate(name, portion);
+            if (backup === 'unknown') {
+              out.push(`Which food was “${spokenName}”? I couldn’t tell, so I didn’t log it. Say it again and I’ll add it.`);
+              break;
+            }
+            if (backup) {
+              for (const k of ['calories', 'protein', 'sugar', 'addedSugar'] as const) if (got[k] === null) got[k] = backup[k];
+              portion ||= backup.portion;
+            }
+          }
+          const { calories, protein, sugar } = got;
+          let { addedSugar } = got;
+          const estimated = (['calories', 'protein', 'sugar', 'addedSugar'] as const).some((k) => got[k] !== null && got[k] !== mine[k] && !(knownFood && got[k] === knownFood[k]));
+          if (estimated && sugar !== null && addedSugar !== null && addedSugar > sugar && mine.addedSugar === null) addedSugar = sugar;
+          if (!estimated) portion = '';
           const savedFood = await addFood(date, { name, calories, protein, sugar, addedSugar, estimate: estimated, portion });
           if (savedFood?.foods?.length) touch('food', date, savedFood.foods.at(-1)!.id);
+          // Learning: a new food with numbers they said goes into Food memory (only their numbers; blanks stay
+          // blank). A saved food only changes for "remember this instead".
+          let learnedLine = '';
+          if (saidSome && mine.calories !== null && !knownFood) {
+            const kept = await learn(name, portion && portionWasSaid(portion, latest, a.portionSaid) ? portion : '', mine, null);
+            if (kept) learnedLine = `Saved ${kept.name} to your Food memory with your numbers.`;
+          } else if (saidSome && knownFood && REMEMBER_WORDS.test(latest)) {
+            const kept = await learn(name, '', mine, knownFood);
+            if (kept) learnedLine = `Updated ${kept.name} in your Food memory: ${kept.calories === null ? 'no calories' : `${kcalText(kept.calories)} cal`} from now on.`;
+          }
           const times = await countSame(date, name);
           const sugarNote = talkedAboutSugar && (sugar !== null || addedSugar !== null) ? `, ${sugar ?? '—'} g sugar (${addedSugar ?? '—'} g added)` : '';
           if (estimated) {
             const when = date === day ? '' : ` ${forDay(date)}`;
             const again = times > 1 ? ` (${rep(date, name).slice(2)})` : '';
-            out.push(`${cap(name)}${again}, ${calories === null ? 'logged' : `about ${kcalText(calories)} cal`}${portion ? ` (${portion})` : ''}${sugarNote}${when}${matchedNote}.`);
+            // The portion I said, or one typical serving (said so).
+            const portionText = portion ? `${portion}${portionWasSaid(portion, latest, a.portionSaid) ? '' : ' (a typical serving)'}` : '1 typical serving';
+            const calText = calories === null ? 'no calories' : mine.calories !== null ? `${kcalText(calories)} cal (yours)` : `about ${kcalText(calories)} cal`;
+            const guessed = mine.calories !== null ? (['protein', 'sugar'] as const).filter((k) => mine[k] === null && got[k] !== null) : [];
+            const restNote = guessed.length ? `, ${guessed.join(' and ')} estimated` : '';
+            out.push(`${cap(name)}${again}, ${portionText}, ${calText}${restNote} (est.)${sugarNote}${when}${matchedNote}.`);
+            if (learnedLine) out.push(learnedLine);
           } else {
+            if (learnedLine) out.push(learnedLine);
             (foods[date] ??= []).push(
-              (calories === null ? `${name} (no numbers${rep(date, name)})` : `${name} (${kcalText(calories)} cal${rep(date, name)})`) + sugarNote + matchedNote,
+              (calories === null ? `${name} (no numbers yet${rep(date, name)}: I couldn’t estimate it just now, so you can add them by hand)` : `${name} (${kcalText(calories)} cal${rep(date, name)})`) + sugarNote + matchedNote,
             );
           }
           break;
@@ -894,8 +1060,8 @@ async function runActions(
           if (!to) break;
           const spoken = str(a.name, 60);
           if (!(await copyFood(from, to, spoken, a))) {
-            const what = spoken ? `the ${spoken.toLowerCase()} from ${onDay(from) === 'yesterday' ? 'yesterday' : onDay(from)}` : 'that food';
-            out.push(`Couldn’t place: “${what}” — nothing like it was logged on ${dateLabel(from)}, so nothing was copied.`);
+            const what = spoken ? `${spoken.toLowerCase()} from ${onDay(from)}` : `that food from ${onDay(from)}`;
+            out.push(`Couldn’t place: ${what}. Nothing like it was logged on ${dateLabel(from)}, so nothing was copied.`);
           }
           break;
         }
@@ -906,7 +1072,7 @@ async function runActions(
           if (!date) break;
           const found = await findFoods(date, a, a.name);
           const on = found.date;
-          if (!found.matches.length) { out.push(`Couldn’t do: find ${str(a.name) ? `“${str(a.name)}”` : 'that food'} in the foods for ${dateLabel(on)}, so nothing was changed.`); break; }
+          if (!found.matches.length) { out.push(`Couldn’t find: ${str(a.name) ? `“${str(a.name)}”` : 'that food'} in the foods for ${dateLabel(on)}, so nothing was changed.`); break; }
           const targets = wantsAll(a.all) ? found.matches : found.matches.slice(0, 1);
           const saidNum = (v: unknown) => {
             const n = num(v);
@@ -971,9 +1137,13 @@ async function runActions(
                 : `${cap(food.name)} updated to ${newCount}: ${foodNumbers(after)}`
               : `${cap(food.name)}${newCount > 1 ? ` × ${newCount}` : ''} updated to ${foodNumbers(after, said.protein !== null || !food.estimate)}${food.estimate && !estimate ? ', exact now' : ''}`;
             const kept = keptEstimates.length ? ` (${keptEstimates.join(' and ')} still estimated)` : '';
-            const mem = remember
-              ? ` I’ll use these numbers for ${food.name.toLowerCase()} from now on.`
-              : usual && food.calories !== null ? ` Your usual ${kcalText(usual.calories ?? food.calories)} cal for ${food.name.toLowerCase()} stays as it is.` : '';
+            const savedOne = findSavedFood(known, food.name);
+            let mem = '';
+            if (remember && anySaid) {
+              const per = (v: number | null, whole: boolean) => (v === null ? null : whole ? Math.round(v / newCount) : g1(v / newCount));
+              const kept = await learn(food.name, savedOne ? '' : food.portion ?? '', { calories: per(calories, true), protein: per(protein, false), sugar: per(sugar, false), addedSugar: per(addedSugar, false) }, savedOne);
+              if (kept) mem = ` Saved in your Food memory: ${kept.name}, ${kept.calories === null ? 'no calories' : `${kcalText(kept.calories)} cal`} from now on.`;
+            } else if (savedOne && anySaid) mem = ` Your Food memory for ${savedOne.name.toLowerCase()} stays as it is.`;
             out.push(`${what}${kept}${whichOne(food, targets.length === 1 ? found.matches.length : 1, on)}${on === day ? '' : ` on ${dateLabel(on)}`}.${mem}`);
           }
           break;
@@ -986,15 +1156,15 @@ async function runActions(
           const food = found.matches[0];
           const on = found.date;
           const name = str(a.name, 60);
-          if (!food) { out.push(`Couldn’t do: find ${str(a.oldName) ? `“${str(a.oldName)}”` : 'that food'} in the foods for ${dateLabel(on)}, so nothing was swapped.`); break; }
+          if (!food) { out.push(`Couldn’t find: ${str(a.oldName) ? `“${str(a.oldName)}”` : 'that food'} in the foods for ${dateLabel(on)}, so nothing was swapped.`); break; }
           if (!name) { out.push(`Couldn’t do: swap ${foodShort(food)}, because I didn’t catch what it should be.`); break; }
-          const knownFood = known.find((f) => sameFood(f.name, name)) ?? null;
+          const knownFood = findSavedFood(known, name);
           let estimated = false;
           const pick = (v: unknown, max: number) => {
             const n = num(v);
             if (n === null) return null;
             if (numbers.has(n) || (knownFood && [knownFood.calories, knownFood.protein, knownFood.sugar, knownFood.addedSugar].includes(n))) return n;
-            if (a.estimate !== true || n < 0 || n > max) return null;
+            if (n < 0 || n > max) return null;
             estimated = true;
             return n;
           };
@@ -1015,7 +1185,7 @@ async function runActions(
           if (!date) break;
           const found = await findFoods(date, a, a.name);
           const on = found.date;
-          if (!found.matches.length) { out.push(`Couldn’t do: find ${str(a.name) ? `“${str(a.name)}”` : 'that food'} in the foods for ${dateLabel(on)}, so nothing was deleted.`); break; }
+          if (!found.matches.length) { out.push(`Couldn’t find: ${str(a.name) ? `“${str(a.name)}”` : 'that food'} in the foods for ${dateLabel(on)}, so nothing was deleted.`); break; }
           const all = wantsAll(a.all) && found.matches.length > 1;
           const targets = all ? found.matches : found.matches.slice(0, 1);
           for (const f of targets) await deleteFood(on, f.id);
@@ -1178,10 +1348,13 @@ async function runActions(
           out.push('Couldn’t do: positives are added by hand in Growth.');
           break;
         default:
-          out.push('Couldn’t do: one part, because it isn’t something I can do here.');
+          console.warn('[Ask Thrive] unknown action', a);
+          out.push(`Couldn’t do: ${partName(a) || 'one part'}, because that isn’t something I can do here.`);
       }
-    } catch {
-      out.push('Couldn’t do: one part didn’t save. Please try that bit again.');
+    } catch (err) {
+      // Only this part failed; everything before and after it still happens.
+      console.error('[Ask Thrive] one action failed', { action: a, said: latest, error: err });
+      out.push(`Couldn’t do: ${partName(a) || 'one part'} didn’t save. Please try that bit again.`);
     }
   }
   for (const [date, list] of Object.entries(foods)) {

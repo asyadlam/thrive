@@ -3,7 +3,7 @@ import { foldIntoJourneys } from './journeyParts';
 import { ensureBuiltInLists, foldIntoLists } from './listParts';
 import { asLengthKind } from './measureParts';
 const DB_NAME = 'thrive';
-const DB_VERSION = 19; // 19: Wishlist and Bucket list are built in (added back if missing). 18: Health Journey (days + medications). 17: every measurement is a length (cm). 16: Wishlist + Bucket list move into My Life lists, with starter lists. 15: Dreams & Nightmares journal (its own store). 10: talk summaries became a list (see the migration below). 11: companion memory notes. 12: My Life profile. 13: bucket list. 14: goals + habit swaps move into journeys
+const DB_VERSION = 20; // 20: Food memory (saved foods with my exact numbers, three seeded). 19: Wishlist and Bucket list are built in (added back if missing). 18: Health Journey (days + medications). 17: every measurement is a length (cm). 16: Wishlist + Bucket list move into My Life lists, with starter lists. 15: Dreams & Nightmares journal (its own store). 10: talk summaries became a list (see the migration below). 11: companion memory notes. 12: My Life profile. 13: bucket list. 14: goals + habit swaps move into journeys
 
 /** All journal entries (quick and talk) live in this one store, keyed by `id`. */
 export const JOURNAL_STORE = 'journal';
@@ -37,10 +37,19 @@ export const BUCKETLIST_STORE = 'bucketlist';
 export const HEALTH_STORE = 'health';
 /** …and my own medication list, keyed by `id`. */
 export const MEDICATIONS_STORE = 'medications';
+/** Food memory (added in version 20): foods I have often, with my exact numbers, keyed by `id`. */
+export const FOOD_MEMORY_STORE = 'foodMemory';
 /** Fear & Confidence journeys, each holding its ladder of steps (added in version 9), keyed by `id`. */
 export const JOURNEYS_STORE = 'journeys';
 /** Version 1 kept quick entries in "entries", keyed by date. */
 const LEGACY_ENTRIES_STORE = 'entries';
+
+const SEEDED_AT = '2026-12-01T00:00:00.000Z';
+const FOOD_MEMORY_SEEDS = [
+  { id: 'food-seed-barebells', name: 'Barebells bar', portion: '1 bar', calories: 200, protein: 20, sugar: 0, addedSugar: 0 },
+  { id: 'food-seed-shortbread', name: 'Homemade allulose shortbread', portion: '1 cookie', calories: 80, protein: null, sugar: 0, addedSugar: 0 },
+  { id: 'food-seed-mezcla', name: 'Mezcla bar', portion: '1 bar', calories: 160, protein: 11, sugar: 7, addedSugar: 6 },
+].map((f) => ({ ...f, createdAt: SEEDED_AT, updatedAt: SEEDED_AT }));
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 let current: IDBDatabase | null = null;
@@ -121,6 +130,12 @@ function openDb(): Promise<IDBDatabase> {
         }
         for (const name of [MEASUREMENTS_STORE, ROUTINE_STORE, WISHLIST_STORE, BUCKETLIST_STORE, HEALTH_STORE, MEDICATIONS_STORE]) {
           if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, { keyPath: 'id' });
+        }
+        // Version 20: Food memory, starting with three foods and their exact numbers (fixed ids and an early
+        // time, so two devices never make doubles and any later edit or delete of them wins in sync).
+        if (!db.objectStoreNames.contains(FOOD_MEMORY_STORE)) {
+          const foods = db.createObjectStore(FOOD_MEMORY_STORE, { keyPath: 'id' });
+          for (const seed of FOOD_MEMORY_SEEDS) foods.put(seed);
         }
         // Version 10: a journal page's single talk summary becomes the first item of its summaries list.
         // (Same id and shape as talkSummariesOf in journal.ts, so backups and merges line up.)

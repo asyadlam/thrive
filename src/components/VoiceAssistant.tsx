@@ -241,12 +241,16 @@ export default function VoiceAssistant() {
       if (alive.current) show(result.lines, result.question);
     } catch (e) {
       if (controller.signal.aborted || !alive.current) return;
+      // The real reason stays in this device's console; the toast says plainly what couldn't be done.
+      if (!(e instanceof AssistantError)) console.warn('[Ask Thrive] recording failed', e);
       show([
         e instanceof AssistantError
           ? e.message
           : e === 'daily_limit'
             ? 'That’s all the listening I can do today. Everything still works by hand.'
-            : 'Something went wrong, so nothing was changed. Please try again.',
+            : e === 'failed'
+              ? 'Couldn’t turn that recording into words just now, so nothing was changed. Tap the mic and try again.'
+              : 'Couldn’t finish that one, so nothing was changed. Tap the mic and try again.',
       ]);
     } finally {
       request.current = null;

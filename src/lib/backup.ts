@@ -33,6 +33,7 @@ import {
   MEMORIES_STORE,
   HEALTH_STORE,
   MEDICATIONS_STORE,
+  FOOD_MEMORY_STORE,
   POSITIVES_STORE,
   ROUTINE_STORE,
   WISHLIST_STORE,
@@ -54,6 +55,7 @@ import {
   type WishItem,
 } from './profile';
 import { ensureBuiltInLists, foldIntoLists } from './listParts';
+import { listSavedFoods, savedFoodFromBackup, type SavedFood } from './foodMemory';
 import { healthDayFromBackup, listHealthDays, listMedications, medicationFromBackup, type HealthDay, type Medication } from './health';
 import { listMemories, memoryFromBackup, type MemoryNote } from './memory';
 import { habitFromBackup, listHabits, type Habit } from './habits';
@@ -91,7 +93,8 @@ import { listStandalonePositives, positiveFromBackup, type StandalonePositive } 
                ("Little sprout for the day"), and a food's
                calories may be null (logged without numbers). The version stays 16: these fields are additive.
                The old built-in To do list (id "list-todo") in older files is moved onto that day's to-dos after
-               restore or merge (see moveOldTodoList in sprout.ts). */
+               restore or merge (see moveOldTodoList in sprout.ts).
+               Also additive: foodMemory: [...] (Food memory: saved foods with my exact numbers for one portion). */
 const FORMAT = { app: 'thrive', kind: 'backup', version: 16 } as const;
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
 
@@ -108,6 +111,7 @@ export type Backup = typeof FORMAT & {
   dreams: JournalEntry[];
   health: HealthDay[];
   medications: Medication[];
+  foodMemory: SavedFood[];
   goals: Goal[];
   positives: StandalonePositive[];
   letters: BackupLetter[];
@@ -131,6 +135,7 @@ export async function buildBackup(): Promise<Backup> {
     entries: (await listAllEntries()).map((e) => (e.type === 'talk' ? withSummaryList(e) : e)), // summaries as a list
     health: await listHealthDays(),
     medications: await listMedications(),
+    foodMemory: await listSavedFoods(),
     dreams: (await listAllEntries('dreams')).map((e) => (e.type === 'talk' ? withSummaryList(e) : e)),
     goals: await listAllGoals(),
     positives: await listStandalonePositives(),
@@ -230,6 +235,8 @@ export type CheckedBackup = {
   /** null = an older backup made before Health Journey existed (current health days / medications are kept). */
   health: HealthDay[] | null;
   medications: Medication[] | null;
+  /** null = an older backup made before Food memory existed (current saved foods are kept). */
+  foodMemory: SavedFood[] | null;
   /** null = an older backup made before goals existed (current goals are kept). */
   goals: Goal[] | null;
   /** null = an older backup made before standalone positives existed (current ones are kept). */
@@ -437,6 +444,7 @@ export function checkBackup(data: unknown): CheckedBackup {
   const bucketlist = readCollection(d.bucketlist, bucketItemFromBackup, 'bucket list', 'Bucket list item');
   const health = readCollection(d.health, healthDayFromBackup, 'health days', 'Health day');
   const medications = readCollection(d.medications, medicationFromBackup, 'medications', 'Medication');
+  const foodMemory = readCollection(d.foodMemory, savedFoodFromBackup, 'food memory', 'Saved food');
   // The old Wishlist and Bucket list now live inside lists: fold any from this backup in (same ids as the device upgrade).
   if (lists && (wishlist || bucketlist)) {
     lists = foldIntoLists(lists, wishlist ?? [], bucketlist ?? [], { addStarters: false, stamp: new Date().toISOString() });
@@ -467,6 +475,7 @@ export function checkBackup(data: unknown): CheckedBackup {
     dreams,
     health,
     medications,
+    foodMemory,
     goals,
     positives,
     letters,
@@ -515,6 +524,7 @@ export async function applyBackup(backup: CheckedBackup): Promise<void> {
   if (backup.memories) stores[MEMORIES_STORE] = backup.memories;
   if (backup.health) stores[HEALTH_STORE] = backup.health;
   if (backup.medications) stores[MEDICATIONS_STORE] = backup.medications;
+  if (backup.foodMemory) stores[FOOD_MEMORY_STORE] = backup.foodMemory;
   if (backup.measurements) stores[MEASUREMENTS_STORE] = backup.measurements;
   if (backup.routine) stores[ROUTINE_STORE] = backup.routine;
   await idbReplaceStores(stores);

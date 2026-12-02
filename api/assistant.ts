@@ -41,6 +41,8 @@ It is voice only, with no back-and-forth: never ask about details you can sensib
 - "unplaced": each part of what they said that fits no field at all, in their words (e.g. "set an alarm for 7").
 - "cannot": each thing they ASKED you to do that you can't do here, as a short phrase starting with a verb (e.g. "change last Monday's water", "send a text to Sam").
 
+MEANING, NOT KEYWORDS. Understand what they mean, never the exact wording. These all mean the same thing, a copy_food of yesterday's pasta to today: "I had the same pasta and pesto from yesterday", "carry over from yesterday the same pasta", "copy over the pasta from yesterday", "copy the pasta from yesterday to today", "bring yesterday's pasta over", "repeat yesterday's pasta", "the pasta thing from yesterday, again", "add that pasta from yesterday". The same goes for every action (adding, copying, moving, deleting, fixing, estimating): odd word order, filler words and casual phrasing never change what they asked for. If a sentence holds several requests, send one action for each part, in order.
+
 THE DAYS. The context gives "realToday" (and its weekday), "contextDay" (the day on their screen — "today" means this day), "tomorrowOfContext" and "yesterdayOfContext".
 - To-dos and the Little sprout line can be set for ANY day they name: "December 15th", "on the 15th", "next Friday", "in two weeks", "on Christmas". Put the date in "date" (YYYY-MM-DD, worked out from realToday) AND the exact words they used for the day in "when" ("December 15th", "next Friday", "tomorrow"). The app reads "when" itself and says the date back, so always fill it in when they named a day.
 - A month and day with no year means the next one coming up; "the 15th" means the next 15th coming up. Never move a date they said to a different one, and never drop a date because it's in the past — send it; the app will say it can't.
@@ -53,8 +55,8 @@ Actions (dates are "YYYY-MM-DD"):
 - {"type":"set_todo_done","date":D,"id":"<to-do id>","done":true|false}
 - {"type":"move_todos","from":D,"to":D,"when":"<their words for the target day>","which":"open"|"all"}   ("move my to-dos to next Friday" → from today, when "next Friday", "open". Ticked to-dos only move if they clearly say to include the finished/done/checked ones → "all".)
 - {"type":"move_todo","from":D,"to":D,"when":"<their words for the target day>","id":"<to-do id>","text":"<the to-do's words>"}   (one named to-do: "move the email one to December 15th", "move call grandma back to today" — pick the id whose text matches, from the "from" day's to-dos; "move this/it to…" means the to-do just talked about. "Back to today" means from tomorrow to today.)
-- {"type":"add_food","date":D,"name":"...","count":N,"numbersAre":"each"|"total","calories":N,"protein":N,"sugar":N,"addedSugar":N,"estimate":true|false,"portion":"...","base":{…},"eaten":{…},"fraction":N}   (one action per food; see FOOD below — "count"/"numbersAre" for COUNTS, "base"/"eaten"/"fraction" only for portion maths)
-- {"type":"copy_food","from":D,"fromWhen":"<their words for that day>","to":D,"id":"<food id if you can see it>","name":"<the food as they said it>","fraction":N,"count":N}   (REFERENCES: "the same pasta and pesto as yesterday", "same as on Monday", "I had the same breakfast as this morning", "copy yesterday's oatmeal" → copy_food, NEVER add_food with a new estimate. One action per food. "fromWhen" = their words ("yesterday", "on Monday", "last Friday", "November 20th", "this morning"). The app copies that entry's numbers exactly. "but half" / "a third of it" → "fraction" (0.5, 0.333…); "but only two of them" / "three of them this time" → "count". Nothing else.)
+- {"type":"add_food","date":D,"name":"...","count":N,"numbersAre":"each"|"total","calories":N,"protein":N,"sugar":N,"addedSugar":N,"estimate":true|false,"portion":"...","portionSaid":true|false,"base":{…},"eaten":{…},"fraction":N}   (one action per food; see FOOD below — "count"/"numbersAre" for COUNTS, "base"/"eaten"/"fraction" only for portion maths)
+- {"type":"copy_food","from":D,"fromWhen":"<their words for that day>","to":D,"id":"<food id if you can see it>","name":"<the food as they said it>","fraction":N,"count":N}   (REFERENCES: "the same pasta and pesto as yesterday", "same as on Monday", "I had the same breakfast as this morning", "copy yesterday's oatmeal" → copy_food, NEVER add_food with a new estimate. One action per food. "fromWhen" = their words ("yesterday", "on Monday", "last Friday", "November 20th", "this morning"). The app copies that entry's numbers exactly. "but half" / "a third of it" → "fraction" (0.5, 0.333…); "but only two of them" / "three of them this time" → "count"; "twice" / "double" → "count": 2. Nothing else.)
 CORRECTIONS (about entries already there — never add a second entry for a correction):
 - "recent" in the context lists what their LAST recording added or changed (newest last), wherever it landed. "That", "it", "this" mean the newest item in "recent" of the right kind; if "recent" is empty, the newest matching entry on the context day.
 - {"type":"update_food","date":D,"when":"<their words for the day, if any>","id":"<food id>","name":"<its name>","all":true|false,"remember":true|false,"eaten":{"amount":N,"unit":"g"},"count":N,"calories":N,"protein":N,"sugar":N,"addedSugar":N,"portion":"..."}   ("that was two cookies" → count 2 and nothing else — the app scales the numbers; "actually 300 calories" → calories 300 only; "it had 10 grams of protein" → protein 10 only). Send only the fields they corrected; for a count change you may update "portion" ("2 medium cookies").
@@ -87,9 +89,11 @@ CORRECTIONS (about entries already there — never add a second entry for a corr
 
 FOOD:
 - If they said numbers for a food ("a 200 calorie bar", "my 80 calorie shortbread", "20 grams of protein", "no sugar" = 0), use exactly those numbers. Never change, round or re-estimate a number they said.
-- If a food appears in "knownFoods" (the same food they logged before with their own numbers), use those numbers exactly and "estimate": false.
-- Otherwise ESTIMATE: give calories, protein, total sugar and added sugar for one typical single portion (1 cookie, 1 banana, 1 bowl of pasta, 1 slice of pizza, 1 cup of coffee with milk) — or the amount they said ("2 eggs"). Set "estimate": true and "portion" to the portion you assumed, short and plain ("1 medium cookie", "1 medium banana", "1 bowl, about 2 cups cooked"). Don't ask about sizes.
-- Numbers they didn't say but you estimated still count as an estimate: "a 200 calorie bar" → calories 200, protein/sugar/added sugar estimated, "estimate": true.
+- FOOD MEMORY: "knownFoods" is their Food memory, foods they have often with THEIR exact numbers for the given "portion". Match names forgivingly ("Bear Bell", "Barebells" = "Barebells bar"; "my shortbread" = "Homemade allulose shortbread") and use the saved name. Named with no numbers → add_food with the saved name, those numbers exactly and "estimate": false. "two shortbread" → "count": 2 with the numbers for one; "half the pasta" → "fraction": 0.5 and no numbers. Numbers they say in the sentence win for that entry. A specific day ("the pasta from yesterday") is copy_food, even when a saved pasta exists.
+- ESTIMATION BY DEFAULT: whenever they add a food without giving its numbers, ESTIMATE them, however they phrase it. "I had a bowl of pumpkin soup", "add pumpkin soup", "pumpkin soup for lunch" and "can you estimate a pumpkin soup" all mean the same thing: one add_food with estimated numbers. Never wait for the word "estimate", and never send a food with missing or zero numbers just because they didn't say any.
+- How: give calories, protein, total sugar and added sugar for the portion they mentioned (a bowl, a cup, a slice, two pieces, a plate), or for one typical single serving if they mentioned none (1 cookie, 1 banana, 1 bowl of pasta, 1 slice of pizza). Set "estimate": true, "portion" to that portion, short and plain ("1 bowl", "1 medium banana", "2 slices"), and "portionSaid": true only if they said the portion themselves. Don't ask about sizes.
+- Only if you truly cannot tell what the food is (a garbled word), don't guess: put a short question in "say" with "ask": true ("Which food was that?"). Never leave a food out without a word.
+- Some numbers theirs, some missing: keep theirs exactly and estimate only the missing ones: "a 200 calorie bar" → calories 200, protein/sugar/added sugar estimated, "estimate": true.
 - Sugar is ALWAYS two separate numbers: "sugar" = total sugar, "addedSugar" = added sugar only (fruit, plain milk and plain vegetables have 0 added sugar). Never merge them, and added sugar is never more than total sugar.
 - Calories are whole numbers; grams may have one decimal.
 - PORTION MATH: when their numbers are for one amount but they ate a different amount, DON'T do the maths yourself. Send their numbers exactly as said (for the stated amount), "estimate": false, plus:
@@ -124,7 +128,7 @@ Rules:
 
 /* -------------------------------------------- guardrails (as in /api/talk) -------------------------------------------- */
 
-type ErrorCode = 'forbidden' | 'daily_limit' | 'bad_request' | 'too_large' | 'not_configured' | 'provider_busy' | 'provider_error';
+type ErrorCode = 'forbidden' | 'daily_limit' | 'bad_request' | 'too_large' | 'not_configured' | 'provider_busy' | 'provider_error' | 'provider_unreachable';
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
@@ -216,12 +220,16 @@ function parseReply(text: string): { say: string; ask: boolean; actions: unknown
   if (start < 0 || end <= start) return null;
   try {
     const data = JSON.parse(text.slice(start, end + 1)) as { say?: unknown; ask?: unknown; actions?: unknown; unplaced?: unknown; cannot?: unknown; lang?: unknown };
+    // Not the shape asked for at all (no actions and no answer): treated as invalid, so it's repaired once.
+    if (!data || typeof data !== 'object' || (!Array.isArray(data.actions) && typeof data.say !== 'string')) return null;
     const strings = (v: unknown) =>
       Array.isArray(v) ? v.filter((u): u is string => typeof u === 'string' && !!u.trim()).slice(0, 10).map((u) => u.trim().slice(0, 300)) : [];
     return {
       say: typeof data.say === 'string' ? data.say.slice(0, 600) : '',
       ask: data.ask === true,
-      actions: Array.isArray(data.actions) ? data.actions.slice(0, 40) : [],
+      actions: Array.isArray(data.actions)
+        ? data.actions.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object' && typeof (x as { type?: unknown }).type === 'string').slice(0, 40)
+        : [],
       unplaced: strings(data.unplaced),
       cannot: strings(data.cannot),
       lang: typeof data.lang === 'string' && /^[a-z]{2,3}(-[a-z0-9]{2,8})?$/i.test(data.lang) ? data.lang.toLowerCase() : 'en',
@@ -235,6 +243,46 @@ function parseReply(text: string): { say: string; ask: boolean; actions: unknown
  * The app's confirmations are written in English on the device; when the person spoke another language, this turns
  * them into that language. Quoted text, food and medication names, and every number stay exactly as they are.
  */
+/** A backup for one food the main reply left without numbers: an estimate of one portion, never a blank. */
+const ESTIMATE = `Estimate the nutrition of the food below for the portion given, or for one typical single serving if no portion is given. Reply with ONE JSON object and nothing else: {"calories": N, "protein": N, "sugar": N, "addedSugar": N, "portion": "<the portion you assumed, short and plain, e.g. 1 bowl, 1 medium banana>", "known": true|false}. Calories are a whole number; grams may have one decimal. "sugar" is total sugar and "addedSugar" is added sugar only (fruit, plain milk and plain vegetables have 0 added sugar); added sugar is never more than total sugar. "known": false only if you truly cannot tell what food this is (then give no numbers).`;
+
+async function estimateFood(provider: ReturnType<typeof providerConfig>, name: string, portion: string): Promise<Response> {
+  const isGptOss = /(^|\/)gpt-oss/i.test(provider.model);
+  try {
+    const res = await fetch(`${provider.baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${provider.apiKey}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: provider.model,
+        messages: [
+          { role: 'system', content: ESTIMATE },
+          { role: 'user', content: JSON.stringify({ food: name, portion: portion || null }) },
+        ],
+        temperature: 0,
+        max_completion_tokens: 800,
+        response_format: { type: 'json_object' },
+        ...(isGptOss ? { reasoning_effort: 'low', include_reasoning: false } : {}),
+      }),
+      signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
+    });
+    if (!res.ok) return fail('provider_error', 502);
+    const data = (await res.json()) as { choices?: Array<{ message?: { content?: unknown } }> };
+    const content = data.choices?.[0]?.message?.content;
+    const v = JSON.parse(typeof content === 'string' ? content.slice(content.indexOf('{'), content.lastIndexOf('}') + 1) : '{}') as Record<string, unknown>;
+    const n = (x: unknown, max: number) => (typeof x === 'number' && Number.isFinite(x) && x >= 0 && x <= max ? x : null);
+    return json({
+      known: v.known !== false,
+      calories: n(v.calories, 5000),
+      protein: n(v.protein, 400),
+      sugar: n(v.sugar, 400),
+      addedSugar: n(v.addedSugar, 400),
+      portion: typeof v.portion === 'string' ? v.portion.slice(0, 60) : '',
+    });
+  } catch {
+    return fail('provider_error', 502);
+  }
+}
+
 const TRANSLATE = `Translate each confirmation line below into the language with code "{lang}". Rules: keep everything inside quotation marks (“…” or "…") exactly as it is; keep food names, medication names and to-do words exactly as they are (never translate them); keep every number exactly; translate weekday and month names. Keep each line short and natural. Reply with ONE JSON object and nothing else: {"lines": ["...", "..."]} — the same number of lines, in the same order.`;
 
 async function translateLines(provider: ReturnType<typeof providerConfig>, lang: string, lines: string[]): Promise<Response> {
@@ -294,6 +342,15 @@ export async function POST(request: Request): Promise<Response> {
     if ((await countRequest(`assistant:${day}:${await hashIp(visitorIp(request), day)}`)) > DAILY_LIMIT) return fail('daily_limit', 429);
     return translateLines(provider, lang, lines);
   }
+  // { estimate: { name, portion } }: numbers for a food the main reply left blank.
+  const est = (body as { estimate?: { name?: unknown; portion?: unknown } } | null)?.estimate;
+  if (est) {
+    const name = typeof est.name === 'string' ? est.name.trim().slice(0, 80) : '';
+    if (!name) return fail('bad_request', 400);
+    const day = new Date().toISOString().slice(0, 10);
+    if ((await countRequest(`assistant:${day}:${await hashIp(visitorIp(request), day)}`)) > DAILY_LIMIT) return fail('daily_limit', 429);
+    return estimateFood(provider, name, typeof est.portion === 'string' ? est.portion.trim().slice(0, 60) : '');
+  }
   if (!input) return fail('bad_request', 400);
 
   const day = new Date().toISOString().slice(0, 10);
@@ -304,41 +361,58 @@ export async function POST(request: Request): Promise<Response> {
     ...input.messages,
   ];
   const isGptOss = /(^|\/)gpt-oss/i.test(provider.model);
-  const ask = (jsonMode: boolean) =>
+  const ask = (messages: Array<{ role: string; content: string }>, jsonMode: boolean) =>
     fetch(`${provider.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: { authorization: `Bearer ${provider.apiKey}`, 'content-type': 'application/json' },
       body: JSON.stringify({
         model: provider.model,
-        messages: chat,
+        messages,
         temperature: 0.2,
-        max_completion_tokens: 2500,
+        // room for its short thinking AND a long list of actions (a cut-off reply is invalid JSON)
+        max_completion_tokens: 5000,
         ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
         ...(isGptOss ? { reasoning_effort: 'low', include_reasoning: false } : {}),
       }),
       signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
     });
+  /** One request: the parsed reply, or why it couldn't be used (and the raw text, for the device's own console). */
+  const attempt = async (messages: Array<{ role: string; content: string }>) => {
+    let res = await ask(messages, true);
+    if (res.status === 400) res = await ask(messages, false); // a model without JSON mode: ask plainly, the reply is still JSON
+    if (!res.ok) return { status: res.status, reply: null, raw: '', finish: '' };
+    const data = (await res.json().catch(() => null)) as { choices?: Array<{ message?: { content?: unknown }; finish_reason?: unknown }> } | null;
+    const raw = typeof data?.choices?.[0]?.message?.content === 'string' ? (data.choices[0].message.content as string) : '';
+    return { status: res.status, reply: parseReply(raw), raw, finish: String(data?.choices?.[0]?.finish_reason ?? '') };
+  };
 
-  let res: Response;
+  let first: Awaited<ReturnType<typeof attempt>>;
   try {
-    res = await ask(true);
-    if (res.status === 400) res = await ask(false); // a model without JSON mode: ask plainly, the reply is still JSON
+    first = await attempt(chat);
   } catch {
     console.error('[assistant] provider unreachable');
+    return fail('provider_unreachable', 502);
+  }
+  if (first.status === 429) return fail('provider_busy', 503);
+  if (first.status !== 200) {
+    console.error(`[assistant] provider error: status=${first.status} model=${provider.model}`);
     return fail('provider_error', 502);
   }
-  if (res.status === 429) return fail('provider_busy', 503);
-  if (!res.ok) {
-    console.error(`[assistant] provider error: status=${res.status} model=${provider.model}`);
-    return fail('provider_error', 502);
-  }
+  if (first.reply) return json(first.reply);
+
+  // Invalid or cut-off output: ask once more for valid JSON only. (Logged without any of their words.)
+  console.error(`[assistant] unreadable reply, repairing: length=${first.raw.length} finish_reason=${first.finish || '-'}`);
   try {
-    const data = (await res.json()) as { choices?: Array<{ message?: { content?: unknown } }> };
-    const content = data.choices?.[0]?.message?.content;
-    const reply = parseReply(typeof content === 'string' ? content : '');
-    if (!reply || (!reply.say && !reply.actions.length && !reply.unplaced.length && !reply.cannot.length)) return fail('provider_error', 502);
-    return json(reply);
+    const second = await attempt([
+      ...chat,
+      ...(first.raw ? [{ role: 'assistant', content: first.raw.slice(0, 6000) }] : []),
+      { role: 'system', content: 'Your last reply was not one valid, complete JSON object. Reply again with ONLY that JSON object, in the exact format described, nothing before or after it. Keep it short.' },
+    ]);
+    if (second.reply) return json(second.reply);
+    console.error(`[assistant] still unreadable after repair: status=${second.status} length=${second.raw.length} finish_reason=${second.finish || '-'}`);
+    // The raw text goes back to their own device only, for its console; never into the app's view.
+    return json({ error: 'unreadable', debug: { raw: (second.raw || first.raw).slice(0, 2000), finish: second.finish || first.finish } }, 502);
   } catch {
-    return fail('provider_error', 502);
+    return json({ error: 'unreadable', debug: { raw: first.raw.slice(0, 2000), finish: first.finish } }, 502);
   }
 }
