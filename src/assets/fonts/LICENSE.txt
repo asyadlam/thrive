@@ -1,0 +1,4 @@
+Nunito (Nunito_400Regular.ttf, Nunito_700Bold.ttf)
+Copyright 2014 The Nunito Project Authors (https://github.com/googlefonts/nunito)
+Licensed under the SIL Open Font License, Version 1.1: https://openfontlicense.org
+Used to lay out and embed text in the Thrive Book PDF.

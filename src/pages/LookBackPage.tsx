@@ -25,6 +25,7 @@ import {
 } from '../lib/journal';
 import EmptyState from '../components/EmptyState';
 import EntryView from '../components/EntryView';
+import MakeBookCard from '../components/ThriveBook';
 import { loadSettings } from '../lib/settings';
 
 type Status = 'loading' | 'ready' | 'error';
@@ -101,6 +102,7 @@ export default function LookBackPage() {
 
   return (
     <PageShell title="Look back" subtitle="Revisit what you've written." back={{ to: '/journal', label: 'Journal' }}>
+      <MakeBookCard />
       <div className="card calendar">
         <div className="calendar-header">
           <button type="button" className="month-nav" onClick={() => goToMonth(-1)} aria-label="Previous month">

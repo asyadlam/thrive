@@ -2279,3 +2279,45 @@ select.input { appearance: auto; }
 }
 .assistant-toast.question { border-left-color: var(--green-700); background: var(--tint-sage); font-weight: 600; }
 .assistant-toast:focus-visible { outline: 2px solid var(--green-500); outline-offset: 2px; }
+
+/* ---------- Thrive Book (Look back → Make my book) ---------- */
+.book-card { margin-bottom: 16px; padding: 0; overflow: hidden; }
+.book-card-head { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 20px; background: none; border: 0; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
+.book-card-head > span:first-child { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.book-card-title { font-weight: 800; font-size: 1.1rem; }
+.book-card-line { color: var(--ink-soft); font-size: 0.95rem; line-height: 1.45; }
+.book-setup { padding: 0 20px 20px; display: flex; flex-direction: column; gap: 12px; }
+.book-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.book-chip { min-height: 40px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--green-300); background: #fff; color: var(--green-700); font: inherit; font-weight: 700; font-size: 0.92rem; cursor: pointer; }
+.book-chip.on { background: var(--green-700); border-color: var(--green-700); color: #fff; }
+.book-month { display: flex; flex-direction: column; gap: 4px; font-weight: 700; font-size: 0.9rem; color: var(--ink-soft); }
+.book-count { margin: 0; color: var(--ink); line-height: 1.5; }
+.book-make { align-self: flex-start; flex: none; padding: 0 22px; }
+
+.book-viewer { position: fixed; inset: 0; z-index: 1000; background: var(--cream); display: flex; flex-direction: column; padding: calc(var(--safe-t) + 10px) 12px calc(var(--safe-b) + 10px); }
+.book-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.book-bar .btn-primary { flex: none; }
+.book-position { color: var(--ink-soft); font-weight: 700; font-size: 0.92rem; white-space: nowrap; }
+.book-error { margin: 8px 0 0; text-align: center; }
+.book-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; margin: 12px 0; touch-action: none; user-select: none; -webkit-user-select: none; }
+.book-frame { position: relative; overflow: hidden; border-radius: 18px; box-shadow: var(--card-shadow); }
+.book-scale { position: absolute; left: 0; top: 0; width: 420px; height: 595px; transform-origin: 0 0; }
+.book-layer { position: absolute; inset: 0; }
+.book-sheet { position: relative; background: var(--cream); font-family: 'Nunito', system-ui, sans-serif; }
+.book-paper { position: absolute; left: 14px; top: 14px; right: 14px; bottom: 14px; background: #fff; border-radius: 22px; }
+.book-rect, .book-text, .book-image, .book-link { position: absolute; }
+.book-text { white-space: pre; line-height: 1; }
+.book-image { object-fit: contain; }
+.book-link { background: transparent; border: 0; padding: 0; cursor: pointer; border-radius: 8px; }
+.book-link:focus-visible { outline: 2px solid var(--green-500); }
+.book-incoming.book-in-next { animation: book-in-next 300ms cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+.book-incoming.book-in-prev { animation: book-in-prev 300ms cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+.book-incoming.book-in-next .book-sheet { box-shadow: -16px 0 22px -8px rgba(67, 82, 60, 0.28); }
+.book-incoming.book-in-prev .book-sheet { box-shadow: 16px 0 22px -8px rgba(67, 82, 60, 0.28); }
+.book-incoming.book-fade { animation: book-fade 300ms ease both; }
+@keyframes book-in-next { from { transform: translateX(100%); } to { transform: translateX(0); } }
+@keyframes book-in-prev { from { transform: translateX(-100%); } to { transform: translateX(0); } }
+@keyframes book-fade { from { opacity: 0; } to { opacity: 1; } }
+.book-arrows { display: flex; justify-content: center; gap: 28px; }
+.book-arrow { width: 52px; height: 52px; border-radius: 999px; border: 1px solid var(--green-300); background: #fff; color: var(--green-700); font-size: 1.8rem; line-height: 1; cursor: pointer; }
+.book-arrow:disabled { opacity: 0.35; cursor: default; }
