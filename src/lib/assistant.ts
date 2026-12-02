@@ -207,8 +207,8 @@ export async function askAssistant(
     throw new AssistantError(
       data?.error === 'daily_limit'
         ? 'That’s all the help I can give today. Everything still works by hand.'
-        : data?.error === 'provider_busy'
-          ? `Couldn’t do: ${quoted}, because Ask Thrive is busy right now. Nothing was changed, so try again in a minute.`
+        : data?.error === 'rate_limited' || data?.error === 'provider_busy'
+          ? `Couldn’t do: ${quoted}, because the AI service is rate limited right now (too many requests in a short time). I tried again once. Nothing was changed, so try again in a minute.`
           : data?.error === 'unreadable'
             ? `Couldn’t place: ${quoted}. Nothing was changed. Try saying it another way, or one part at a time.`
             : `Couldn’t do: ${quoted} just now. Nothing was changed, so try again in a moment.`,
@@ -506,6 +506,7 @@ async function backupEstimate(name: string, portion: string): Promise<(Base & { 
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ estimate: { name, portion } }),
+      signal: AbortSignal.timeout(10_000), // a slow backup never holds the recording up
     });
     const v = (await res.json().catch(() => null)) as Record<string, unknown> | null;
     if (!res.ok || !v) return null;
@@ -720,15 +721,15 @@ async function runActions(
     const saved = await addFood(to, copy);
     if (saved?.foods?.length) touch('food', to, saved.foods.at(-1)!.id);
     await countSame(to, copy.name);
-    const several = matches.length > 1 ? `; you had ${matches.length} that day, so I used the latest` : '';
+    const several = matches.length > 1 && from !== to ? `; you had ${matches.length} that day, so I used the latest` : '';
     const where = to === day ? '' : ` ${forDay(to)}`;
     if (share) {
-      out.push(`Copied: ${cap(copy.name)}, ${share[1]}: ${foodNumbers(copy)}${where} (${sameAs(from)}, scaled from ${food.calories === null ? 'the whole' : `${food.estimate ? 'about ' : ''}${kcalText(food.calories)} cal`}${several}).`);
+      out.push(`Copied: ${cap(copy.name)}, ${share[1]}: ${foodNumbers(copy)}${where} (${sameAs(from)}${rep(to, copy.name)}, scaled from ${food.calories === null ? 'the whole' : `${food.estimate ? 'about ' : ''}${kcalText(food.calories)} cal`}${several}).`);
     } else {
       const countLabel = copy.count > 1 ? ` × ${copy.count}` : '';
       const each = food.calories === null ? null : Math.round(food.calories / was);
       const fromLabel = ratio !== 1 && each !== null ? `, ${copy.count} × ${food.estimate ? 'about ' : ''}${kcalText(each)} cal` : '';
-      out.push(`Copied: ${cap(copy.name)}${countLabel}, ${foodNumbers(copy)}${where} (${sameAs(from)}${fromLabel}${several}).`);
+      out.push(`Copied: ${cap(copy.name)}${countLabel}, ${foodNumbers(copy)}${where} (${sameAs(from)}${fromLabel}${rep(to, copy.name)}${several}).`);
     }
     return true;
   };
@@ -866,6 +867,13 @@ async function runActions(
             if (await copyFood(refDay, date, spokenName, a)) break;
             out.push(`Couldn’t place: ${spokenName.toLowerCase()} from ${onDay(refDay)}. Nothing like it was logged on ${dateLabel(refDay)}, so nothing was copied.`);
             break;
+          }
+          // "Put quadratini again, same numbers as before", "another one of those": a clone of the matching food already
+          // on that day, with its exact numbers (and its est. mark if it has one). A repeat is flagged, never blocked.
+          const saidAnyNumber =
+            stated.calories !== null || stated.protein !== null || [a.calories, a.protein, a.sugar, a.addedSugar].some((v) => numbers.has(num(v) ?? NaN));
+          if (!refDay && !saidAnyNumber && /\b(again|same|another|one more|repeat|as before|like before|like earlier)\b/i.test(latest)) {
+            if (await copyFood(date, date, spokenName, a)) break;
           }
           const sameName = foodNames.find((n) => foodKey(n) === foodKey(spokenName));
           // A near miss is a mishearing ("barbells bar"); "cookie" vs "cookies" is just the number, so it stays as said.
@@ -1054,7 +1062,9 @@ async function runActions(
         }
         case 'copy_food': {
           // "the same pasta as yesterday", "same as on Monday but half": from any earlier day, by name.
-          const from = pastOrRecent(a.from, a.fromWhen ?? a.when, 'copy that food');
+          const whenText = str(a.fromWhen ?? a.when, 80);
+          const sameDay = !!whenText && !resolvePastDate(whenText, realToday, day) && /\b(before|earlier|already|again|just now|today)\b/i.test(whenText);
+          const from = sameDay ? day : pastOrRecent(a.from, a.fromWhen ?? a.when, 'copy that food');
           if (!from) break;
           const to = a.to === undefined || a.to === null ? day : writable(a.to);
           if (!to) break;

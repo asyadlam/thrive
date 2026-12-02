@@ -30,7 +30,7 @@ const DAILY_LIMIT = 300; // assistant requests per visitor IP per day (UTC)
 const MAX_MESSAGES = 30;
 const MAX_MESSAGE_CHARS = 2000;
 const MAX_BODY_BYTES = 100 * 1024;
-const PROVIDER_TIMEOUT_MS = 30_000;
+const PROVIDER_TIMEOUT_MS = 12_000; // one sorting call; the app gives up on the whole request after 28 s
 
 const INSTRUCTIONS = `You are the small helper inside Thrive, a calm journaling and daily-tracking app. The person speaks a short request on their Daily Sprout page, and you turn it into changes to their Daily Sprout days (the app carries them out and shows a small confirmation for each one).
 
@@ -56,7 +56,7 @@ Actions (dates are "YYYY-MM-DD"):
 - {"type":"move_todos","from":D,"to":D,"when":"<their words for the target day>","which":"open"|"all"}   ("move my to-dos to next Friday" → from today, when "next Friday", "open". Ticked to-dos only move if they clearly say to include the finished/done/checked ones → "all".)
 - {"type":"move_todo","from":D,"to":D,"when":"<their words for the target day>","id":"<to-do id>","text":"<the to-do's words>"}   (one named to-do: "move the email one to December 15th", "move call grandma back to today" — pick the id whose text matches, from the "from" day's to-dos; "move this/it to…" means the to-do just talked about. "Back to today" means from tomorrow to today.)
 - {"type":"add_food","date":D,"name":"...","count":N,"numbersAre":"each"|"total","calories":N,"protein":N,"sugar":N,"addedSugar":N,"estimate":true|false,"portion":"...","portionSaid":true|false,"base":{…},"eaten":{…},"fraction":N}   (one action per food; see FOOD below — "count"/"numbersAre" for COUNTS, "base"/"eaten"/"fraction" only for portion maths)
-- {"type":"copy_food","from":D,"fromWhen":"<their words for that day>","to":D,"id":"<food id if you can see it>","name":"<the food as they said it>","fraction":N,"count":N}   (REFERENCES: "the same pasta and pesto as yesterday", "same as on Monday", "I had the same breakfast as this morning", "copy yesterday's oatmeal" → copy_food, NEVER add_food with a new estimate. One action per food. "fromWhen" = their words ("yesterday", "on Monday", "last Friday", "November 20th", "this morning"). The app copies that entry's numbers exactly. "but half" / "a third of it" → "fraction" (0.5, 0.333…); "but only two of them" / "three of them this time" → "count"; "twice" / "double" → "count": 2. Nothing else.)
+- {"type":"copy_food","from":D,"fromWhen":"<their words for that day>","to":D,"id":"<food id if you can see it>","name":"<the food as they said it>","fraction":N,"count":N}   (REFERENCES: "the same pasta and pesto as yesterday", "same as on Monday", "I had the same breakfast as this morning", "copy yesterday's oatmeal" → copy_food, NEVER add_food with a new estimate. One action per food. "fromWhen" = their words ("yesterday", "on Monday", "last Friday", "November 20th", "this morning"). Again on the same day ("put quadratini again, same numbers as before", "another one of those") → copy_food with "fromWhen": "earlier today". The app copies that entry's numbers exactly. "but half" / "a third of it" → "fraction" (0.5, 0.333…); "but only two of them" / "three of them this time" → "count"; "twice" / "double" → "count": 2. Nothing else.)
 CORRECTIONS (about entries already there — never add a second entry for a correction):
 - "recent" in the context lists what their LAST recording added or changed (newest last), wherever it landed. "That", "it", "this" mean the newest item in "recent" of the right kind; if "recent" is empty, the newest matching entry on the context day.
 - {"type":"update_food","date":D,"when":"<their words for the day, if any>","id":"<food id>","name":"<its name>","all":true|false,"remember":true|false,"eaten":{"amount":N,"unit":"g"},"count":N,"calories":N,"protein":N,"sugar":N,"addedSugar":N,"portion":"..."}   ("that was two cookies" → count 2 and nothing else — the app scales the numbers; "actually 300 calories" → calories 300 only; "it had 10 grams of protein" → protein 10 only). Send only the fields they corrected; for a count change you may update "portion" ("2 medium cookies").
@@ -128,7 +128,7 @@ Rules:
 
 /* -------------------------------------------- guardrails (as in /api/talk) -------------------------------------------- */
 
-type ErrorCode = 'forbidden' | 'daily_limit' | 'bad_request' | 'too_large' | 'not_configured' | 'provider_busy' | 'provider_error' | 'provider_unreachable';
+type ErrorCode = 'forbidden' | 'daily_limit' | 'bad_request' | 'too_large' | 'not_configured' | 'provider_busy' | 'rate_limited' | 'provider_error' | 'provider_unreachable';
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
@@ -368,11 +368,13 @@ export async function POST(request: Request): Promise<Response> {
       body: JSON.stringify({
         model: provider.model,
         messages,
-        temperature: 0.2,
+        // Sorting is extraction: no randomness, and only a little thinking (thinking tokens count toward the rate limit).
+        temperature: 0,
+        reasoning_effort: 'low',
         // room for its short thinking AND a long list of actions (a cut-off reply is invalid JSON)
         max_completion_tokens: 5000,
         ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
-        ...(isGptOss ? { reasoning_effort: 'low', include_reasoning: false } : {}),
+        ...(isGptOss ? { include_reasoning: false } : {}),
       }),
       signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
     });
@@ -380,6 +382,13 @@ export async function POST(request: Request): Promise<Response> {
   const attempt = async (messages: Array<{ role: string; content: string }>) => {
     let res = await ask(messages, true);
     if (res.status === 400) res = await ask(messages, false); // a model without JSON mode: ask plainly, the reply is still JSON
+    if (res.status === 429) {
+      // Rate limited by the AI provider: wait a moment (as it asks, at most 3 s) and try once more.
+      const after = Number(res.headers.get('retry-after'));
+      console.error('[assistant] provider rate limited, retrying once');
+      await new Promise((r) => setTimeout(r, Number.isFinite(after) && after > 0 ? Math.min(after * 1000, 3000) : 1500));
+      res = await ask(messages, true);
+    }
     if (!res.ok) return { status: res.status, reply: null, raw: '', finish: '' };
     const data = (await res.json().catch(() => null)) as { choices?: Array<{ message?: { content?: unknown }; finish_reason?: unknown }> } | null;
     const raw = typeof data?.choices?.[0]?.message?.content === 'string' ? (data.choices[0].message.content as string) : '';
@@ -393,7 +402,7 @@ export async function POST(request: Request): Promise<Response> {
     console.error('[assistant] provider unreachable');
     return fail('provider_unreachable', 502);
   }
-  if (first.status === 429) return fail('provider_busy', 503);
+  if (first.status === 429) return fail('rate_limited', 503);
   if (first.status !== 200) {
     console.error(`[assistant] provider error: status=${first.status} model=${provider.model}`);
     return fail('provider_error', 502);
@@ -409,6 +418,7 @@ export async function POST(request: Request): Promise<Response> {
       { role: 'system', content: 'Your last reply was not one valid, complete JSON object. Reply again with ONLY that JSON object, in the exact format described, nothing before or after it. Keep it short.' },
     ]);
     if (second.reply) return json(second.reply);
+    if (second.status === 429) return fail('rate_limited', 503);
     console.error(`[assistant] still unreadable after repair: status=${second.status} length=${second.raw.length} finish_reason=${second.finish || '-'}`);
     // The raw text goes back to their own device only, for its console; never into the app's view.
     return json({ error: 'unreadable', debug: { raw: (second.raw || first.raw).slice(0, 2000), finish: second.finish || first.finish } }, 502);

@@ -18,6 +18,10 @@ const TOAST_MS = 5000;
 const QUESTION_MS = 8000;
 /** A question is only "open" for a short while; after that the next recording starts fresh. */
 const QUESTION_OPEN_MS = 3 * 60 * 1000;
+/** A recording still being worked on after this long is stale: its lock is ignored and cleared. */
+const STALE_MS = 30_000;
+/** Turning the words into actions gives up after this long, with a "Couldn't do" toast (and no changes). */
+const REQUEST_TIMEOUT_MS = 28_000;
 /** Undo stays this long after the last toast of a recording has faded. */
 const UNDO_AFTER_MS = 10_000;
 /** Listening only stops by itself after this long without any speech (people pause to think). */
@@ -60,6 +64,8 @@ export default function VoiceAssistant() {
   const chunks = useRef<Blob[]>([]);
   const capTimer = useRef<number>();
   const request = useRef<AbortController | null>(null);
+  /** When the recording now being worked on was sent (0 = nothing running). The "busy" lock. */
+  const busySince = useRef(0);
   const alive = useRef(true);
   const hush = useRef<{ timer: number; ctx: AudioContext } | null>(null);
 
@@ -162,6 +168,21 @@ export default function VoiceAssistant() {
     }
   }, [page]);
 
+  /** The mic button: busy only while another recording is really still being worked on (a stale one is cleared). */
+  function tap() {
+    if (busySince.current) {
+      if (Date.now() - busySince.current < STALE_MS) {
+        show(['Still working on your last one. Give it a moment, then try again.']);
+        return;
+      }
+      // Stuck for over 30 seconds: let it go and carry on with this one.
+      request.current?.abort();
+      request.current = null;
+      busySince.current = 0;
+    }
+    void start();
+  }
+
   async function start() {
     setPhase('starting');
     try {
@@ -215,8 +236,16 @@ export default function VoiceAssistant() {
     setPhase('working');
     const controller = new AbortController();
     request.current = controller;
+    busySince.current = Date.now();
+    // A hung request never keeps the lock: it's cut off and said plainly.
+    let timedOut = false;
+    const timeout = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, REQUEST_TIMEOUT_MS);
+    let words = '';
     try {
-      const words = (await transcribe(audio, controller.signal)).trim();
+      words = (await transcribe(audio, controller.signal)).trim();
       if (!words) {
         show(['I didn’t catch any words that time. Tap the mic and try again.']);
         return;
@@ -240,7 +269,16 @@ export default function VoiceAssistant() {
         : null;
       if (alive.current) show(result.lines, result.question);
     } catch (e) {
-      if (controller.signal.aborted || !alive.current) return;
+      if (!alive.current) return;
+      if (timedOut) {
+        show([
+          words
+            ? `Couldn’t do: “${words.slice(0, 120)}”, because it took too long to answer. Nothing was changed, so try again.`
+            : 'Couldn’t do that one, because it took too long to turn into words. Nothing was changed, so try again.',
+        ]);
+        return;
+      }
+      if (controller.signal.aborted) return; // left the page, or a newer recording took over
       // The real reason stays in this device's console; the toast says plainly what couldn't be done.
       if (!(e instanceof AssistantError)) console.warn('[Ask Thrive] recording failed', e);
       show([
@@ -253,8 +291,13 @@ export default function VoiceAssistant() {
               : 'Couldn’t finish that one, so nothing was changed. Tap the mic and try again.',
       ]);
     } finally {
-      request.current = null;
-      if (alive.current) setPhase('idle');
+      // Always released: finished, failed, timed out or cancelled. (Only this recording's own lock.)
+      window.clearTimeout(timeout);
+      if (request.current === controller) {
+        request.current = null;
+        busySince.current = 0;
+        if (alive.current) setPhase('idle');
+      }
     }
   }
 
@@ -311,8 +354,8 @@ export default function VoiceAssistant() {
             className={`assistant-fab${listening ? ' listening' : ''}${phase === 'working' ? ' working' : ''}`}
             aria-label={listening ? 'Stop and send' : 'Ask Thrive: tap and speak'}
             aria-pressed={listening}
-            disabled={phase === 'starting' || phase === 'working'}
-            onClick={() => (listening ? stop() : void start())}
+            disabled={phase === 'starting'}
+            onClick={() => (listening ? stop() : tap())}
           >
             <MicIcon />
           </button>
