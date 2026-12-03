@@ -834,6 +834,34 @@ async function runActions(
           );
           break;
         }
+        case 'copy_todos': {
+          // "Copy my to-dos from yesterday to today": the unfinished ones are added to the other day; the first
+          // day's list stays exactly as it is, and any already on the target list are skipped (never doubled).
+          const from = pastOrRecent(a.from, a.fromWhen, 'copy the to-dos');
+          if (!from) break;
+          const to = (a.to === undefined || a.to === null) && !str(a.when) ? day : anyDay(a.to, a.when);
+          if (!to) break;
+          if (from === to) { out.push('Couldn’t do: copy the to-dos, because that’s the same day.'); break; }
+          const source = ((await getHealthDay(from))?.todos ?? []).filter((t) => !t.done && t.text.trim());
+          const target = [...((await getHealthDay(to))?.todos ?? [])];
+          let added = 0;
+          let skipped = 0;
+          for (const t of source) {
+            const same = target.some((x) => x.text.trim().toLowerCase() === t.text.trim().toLowerCase()) || !!closest(t.text, target, (x) => x.text, 0.85);
+            if (same) { skipped += 1; continue; }
+            const savedDay = await addTodo(to, t.text);
+            const made = savedDay?.todos?.at(-1);
+            if (made) { touch('todo', to, made.id); target.push(made); }
+            added += 1;
+          }
+          const n = (k: number) => `${k} ${k === 1 ? 'to-do' : 'to-dos'}`;
+          out.push(
+            !source.length
+              ? `There were no unfinished to-dos on ${dateLabel(from)} to copy.`
+              : `${added ? `Copied ${n(added)} from ${dateLabel(from)} to ${dateLabel(to)}` : `Nothing new to copy from ${dateLabel(from)}`}${skipped ? ` (${skipped === 1 ? '1 was' : `${skipped} were`} already there, so I skipped ${skipped === 1 ? 'it' : 'them'})` : ''}. ${dateLabel(from).charAt(0).toUpperCase() + dateLabel(from).slice(1)}’s list stays as it was.`,
+          );
+          break;
+        }
         case 'move_todo': {
           const from = anyDay(a.from, a.fromWhen);
           const to = from && anyDay(a.to, a.when);

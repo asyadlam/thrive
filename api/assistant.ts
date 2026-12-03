@@ -11,8 +11,11 @@
       context: { page: string, today: 'YYYY-MM-DD', day: 'YYYY-MM-DD', days: {...}, medications: [...] } }
   Reply: { say: string, ask: boolean, actions: Action[], unplaced: string[], cannot: string[] }   or   { error: <code> } with a matching HTTP status.
 
-  Always on Groq (openai/gpt-oss-120b) with TRANSCRIPTION_API_KEY. It never reads CHAT_API_KEY / CHAT_BASE_URL /
-  CHAT_MODEL: those are Talk's own OpenAI settings. Same optional ALLOWED_ORIGINS / Redis daily-limit settings.
+  The SORTING call (turning words into actions) uses OpenAI gpt-5-mini with CHAT_API_KEY (the same Thrive key as
+  Talk; CHAT_BASE_URL optional, default https://api.openai.com/v1), with a strict structured-output schema. Without
+  CHAT_API_KEY it falls back to Groq (openai/gpt-oss-120b, TRANSCRIPTION_API_KEY) exactly as before, so a missing
+  variable never breaks it. The small helper calls here (a backup food estimate, translating confirmations) stay on
+  Groq. Keys live only in Vercel environment variables. Same optional ALLOWED_ORIGINS / Redis daily-limit settings.
 */
 
 const env = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env;
@@ -25,6 +28,61 @@ function providerConfig() {
     apiKey: env.TRANSCRIPTION_API_KEY || '',
   };
 }
+
+/** Settings a model refused once (e.g. gpt-5-mini allows only its default temperature): not sent again here. */
+const refusedSettings = new Set<string>();
+
+/** The sorting call's provider: OpenAI when CHAT_API_KEY is set, otherwise the Groq setup above. */
+type Sorter = { name: 'openai' | 'groq'; baseUrl: string; model: string; apiKey: string };
+function sortingProvider(): Sorter {
+  const key = (env.CHAT_API_KEY || '').trim();
+  if (key) return { name: 'openai', baseUrl: (env.CHAT_BASE_URL || 'https://api.openai.com/v1').trim().replace(/\/+$/, ''), model: 'gpt-5-mini', apiKey: key };
+  return { name: 'groq', ...providerConfig() };
+}
+
+/* ------------------------------ the reply's shape, as a strict schema (OpenAI structured outputs) ------------------------------ */
+
+const ACTION_TYPES = [
+  'add_todo', 'set_todo_done', 'move_todos', 'move_todo', 'copy_todos', 'remove_todo', 'update_todo',
+  'add_food', 'copy_food', 'update_food', 'replace_food', 'remove_food',
+  'add_water', 'set_water', 'set_steps', 'set_exercise', 'set_stretch',
+  'set_med_taken', 'add_medication', 'set_intention', 'set_quick_entry',
+] as const;
+const nullable = (type: 'string' | 'number' | 'boolean') => ({ type: [type, 'null'] });
+const amountSchema = {
+  anyOf: [{ type: 'object', additionalProperties: false, properties: { amount: { type: 'number' }, unit: { type: 'string' } }, required: ['amount', 'unit'] }, { type: 'null' }],
+};
+/** Every field any action can have; strict mode needs all of them present, so unused ones are null. */
+const ACTION_FIELDS: Record<string, unknown> = {
+  type: { type: 'string', enum: [...ACTION_TYPES] },
+  date: nullable('string'), when: nullable('string'), from: nullable('string'), fromWhen: nullable('string'), to: nullable('string'),
+  id: nullable('string'), name: nullable('string'), oldName: nullable('string'), text: nullable('string'), oldText: nullable('string'),
+  calories: nullable('number'), protein: nullable('number'), sugar: nullable('number'), addedSugar: nullable('number'),
+  estimate: nullable('boolean'), portion: nullable('string'), portionSaid: nullable('boolean'),
+  count: nullable('number'), numbersAre: { type: ['string', 'null'], enum: ['each', 'total', null] }, fraction: nullable('number'),
+  base: amountSchema, eaten: amountSchema,
+  which: { type: ['string', 'null'], enum: ['open', 'all', null] }, all: nullable('boolean'), remember: nullable('boolean'),
+  done: nullable('boolean'), glasses: nullable('number'), steps: nullable('number'), exercise: nullable('string'),
+  taken: nullable('boolean'), timing: nullable('string'),
+  mood: nullable('string'), moodWords: nullable('string'), note: nullable('string'), intention: nullable('string'),
+};
+const REPLY_SCHEMA = {
+  name: 'thrive_actions',
+  strict: true,
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      say: { type: 'string' },
+      ask: { type: 'boolean' },
+      lang: { type: 'string' },
+      actions: { type: 'array', items: { type: 'object', additionalProperties: false, properties: ACTION_FIELDS, required: Object.keys(ACTION_FIELDS) } },
+      unplaced: { type: 'array', items: { type: 'string' } },
+      cannot: { type: 'array', items: { type: 'string' } },
+    },
+    required: ['say', 'ask', 'lang', 'actions', 'unplaced', 'cannot'],
+  },
+};
 
 const DAILY_LIMIT = 300; // assistant requests per visitor IP per day (UTC)
 const MAX_MESSAGES = 30;
@@ -43,6 +101,12 @@ It is voice only, with no back-and-forth: never ask about details you can sensib
 
 MEANING, NOT KEYWORDS. Understand what they mean, never the exact wording. These all mean the same thing, a copy_food of yesterday's pasta to today: "I had the same pasta and pesto from yesterday", "carry over from yesterday the same pasta", "copy over the pasta from yesterday", "copy the pasta from yesterday to today", "bring yesterday's pasta over", "repeat yesterday's pasta", "the pasta thing from yesterday, again", "add that pasta from yesterday". The same goes for every action (adding, copying, moving, deleting, fixing, estimating): odd word order, filler words and casual phrasing never change what they asked for. If a sentence holds several requests, send one action for each part, in order.
 
+WORKED EXAMPLES (examples of meaning, not keyword rules; any wording that means the same gets the same actions):
+- "Carry over the pasta from yesterday" and "copy over the pasta from yesterday" both mean: find yesterday's pasta entry and add it to today with its exact numbers → {"type":"copy_food","fromWhen":"yesterday","name":"pasta"}.
+- "I had twelve cookies" means ONE cookies entry whose per-item numbers are multiplied by twelve, shown with the count → {"type":"add_food","name":"Cookies","count":12, and the numbers for ONE cookie (estimated, "estimate": true, "portion": "1 medium cookie")}.
+- "Copy my to-dos from yesterday to today" means: add yesterday's unfinished to-dos to today, leave yesterday's list unchanged, skip any already on today's list → {"type":"copy_todos","fromWhen":"yesterday","when":"today"}.
+- "I had a bowl of pumpkin soup" means: log the soup with an estimate (calories, protein, total sugar, added sugar), "estimate": true, "portion": "1 bowl", "portionSaid": true. They never need to say the word "estimate".
+
 THE DAYS. The context gives "realToday" (and its weekday), "contextDay" (the day on their screen — "today" means this day), "tomorrowOfContext" and "yesterdayOfContext".
 - To-dos and the Little sprout line can be set for ANY day they name: "December 15th", "on the 15th", "next Friday", "in two weeks", "on Christmas". Put the date in "date" (YYYY-MM-DD, worked out from realToday) AND the exact words they used for the day in "when" ("December 15th", "next Friday", "tomorrow"). The app reads "when" itself and says the date back, so always fill it in when they named a day.
 - A month and day with no year means the next one coming up; "the 15th" means the next 15th coming up. Never move a date they said to a different one, and never drop a date because it's in the past — send it; the app will say it can't.
@@ -55,6 +119,7 @@ Actions (dates are "YYYY-MM-DD"):
 - {"type":"set_todo_done","date":D,"id":"<to-do id>","done":true|false}
 - {"type":"move_todos","from":D,"to":D,"when":"<their words for the target day>","which":"open"|"all"}   ("move my to-dos to next Friday" → from today, when "next Friday", "open". Ticked to-dos only move if they clearly say to include the finished/done/checked ones → "all".)
 - {"type":"move_todo","from":D,"to":D,"when":"<their words for the target day>","id":"<to-do id>","text":"<the to-do's words>"}   (one named to-do: "move the email one to December 15th", "move call grandma back to today" — pick the id whose text matches, from the "from" day's to-dos; "move this/it to…" means the to-do just talked about. "Back to today" means from tomorrow to today.)
+- {"type":"copy_todos","from":D,"fromWhen":"<their words for the day to copy from>","to":D,"when":"<their words for the day to copy to>"}   ("copy my to-dos from yesterday to today", "bring over yesterday's to-dos": the app adds that day's UNFINISHED to-dos to the target day, leaves the first day's list as it is, and skips any already on the target list. Moving them is move_todos; copying is this.)
 - {"type":"add_food","date":D,"name":"...","count":N,"numbersAre":"each"|"total","calories":N,"protein":N,"sugar":N,"addedSugar":N,"estimate":true|false,"portion":"...","portionSaid":true|false,"base":{…},"eaten":{…},"fraction":N}   (one action per food; see FOOD below — "count"/"numbersAre" for COUNTS, "base"/"eaten"/"fraction" only for portion maths)
 - {"type":"copy_food","from":D,"fromWhen":"<their words for that day>","to":D,"id":"<food id if you can see it>","name":"<the food as they said it>","fraction":N,"count":N}   (REFERENCES: "the same pasta and pesto as yesterday", "same as on Monday", "I had the same breakfast as this morning", "copy yesterday's oatmeal" → copy_food, NEVER add_food with a new estimate. One action per food. "fromWhen" = their words ("yesterday", "on Monday", "last Friday", "November 20th", "this morning"). Again on the same day ("put quadratini again, same numbers as before", "another one of those") → copy_food with "fromWhen": "earlier today". The app copies that entry's numbers exactly. "but half" / "a third of it" → "fraction" (0.5, 0.333…); "but only two of them" / "three of them this time" → "count"; "twice" / "double" → "count": 2. Nothing else.)
 CORRECTIONS (about entries already there — never add a second entry for a correction):
@@ -214,29 +279,38 @@ function readBody(raw: unknown): { messages: ChatMessage[]; context: unknown } |
 }
 
 /** The first {...} in a reply, parsed; null if there isn't a usable one. */
-function parseReply(text: string): { say: string; ask: boolean; actions: unknown[]; unplaced: string[]; cannot: string[]; lang: string } | null {
+type Reply = { say: string; ask: boolean; actions: unknown[]; unplaced: string[]; cannot: string[]; lang: string };
+
+/** Reads the model's reply. `error` says what's wrong when it isn't a usable reply (sent back once to be fixed). */
+function readReply(text: string): { reply: Reply } | { error: string } {
   const start = text.indexOf('{');
   const end = text.lastIndexOf('}');
-  if (start < 0 || end <= start) return null;
+  if (start < 0 || end <= start) return { error: 'The reply was not a JSON object.' };
+  let data: { say?: unknown; ask?: unknown; actions?: unknown; unplaced?: unknown; cannot?: unknown; lang?: unknown };
   try {
-    const data = JSON.parse(text.slice(start, end + 1)) as { say?: unknown; ask?: unknown; actions?: unknown; unplaced?: unknown; cannot?: unknown; lang?: unknown };
-    // Not the shape asked for at all (no actions and no answer): treated as invalid, so it's repaired once.
-    if (!data || typeof data !== 'object' || (!Array.isArray(data.actions) && typeof data.say !== 'string')) return null;
-    const strings = (v: unknown) =>
-      Array.isArray(v) ? v.filter((u): u is string => typeof u === 'string' && !!u.trim()).slice(0, 10).map((u) => u.trim().slice(0, 300)) : [];
-    return {
+    data = JSON.parse(text.slice(start, end + 1));
+  } catch {
+    return { error: 'The reply was not valid JSON (it may have been cut off).' };
+  }
+  // Not the shape asked for at all (no actions and no answer): treated as invalid, so it's repaired once.
+  if (!data || typeof data !== 'object' || (!Array.isArray(data.actions) && typeof data.say !== 'string')) return { error: 'The reply had neither "actions" nor "say".' };
+  if (data.actions !== undefined && !Array.isArray(data.actions)) return { error: '"actions" must be an array.' };
+  const bad = (Array.isArray(data.actions) ? data.actions : []).findIndex((x) => !x || typeof x !== 'object' || typeof (x as { type?: unknown }).type !== 'string');
+  if (bad >= 0) return { error: `Action ${bad + 1} has no "type".` };
+  const strings = (v: unknown) =>
+    Array.isArray(v) ? v.filter((u): u is string => typeof u === 'string' && !!u.trim()).slice(0, 10).map((u) => u.trim().slice(0, 300)) : [];
+  // Unused fields come back as null (strict schema): left out, so the app sees the same actions as always.
+  const clean = (a: Record<string, unknown>) => Object.fromEntries(Object.entries(a).filter(([, v]) => v !== null && v !== undefined));
+  return {
+    reply: {
       say: typeof data.say === 'string' ? data.say.slice(0, 600) : '',
       ask: data.ask === true,
-      actions: Array.isArray(data.actions)
-        ? data.actions.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object' && typeof (x as { type?: unknown }).type === 'string').slice(0, 40)
-        : [],
+      actions: Array.isArray(data.actions) ? (data.actions as Record<string, unknown>[]).map(clean).slice(0, 40) : [],
       unplaced: strings(data.unplaced),
       cannot: strings(data.cannot),
       lang: typeof data.lang === 'string' && /^[a-z]{2,3}(-[a-z0-9]{2,8})?$/i.test(data.lang) ? data.lang.toLowerCase() : 'en',
-    };
-  } catch {
-    return null;
-  }
+    },
+  };
 }
 
 /**
@@ -318,8 +392,8 @@ async function translateLines(provider: ReturnType<typeof providerConfig>, lang:
 
 export async function POST(request: Request): Promise<Response> {
   if (!isFromMyApp(request)) return fail('forbidden', 403);
-  const provider = providerConfig();
-  if (!provider.apiKey) return fail('not_configured', 503);
+  const provider = providerConfig(); // Groq: the backup estimate and translating confirmations
+  if (!provider.apiKey && !sortingProvider().apiKey) return fail('not_configured', 503);
   if (Number(request.headers.get('content-length') || 0) > MAX_BODY_BYTES) return fail('too_large', 413);
 
   let input: ReturnType<typeof readBody>;
@@ -340,6 +414,7 @@ export async function POST(request: Request): Promise<Response> {
     if (!lang || !lines.length) return fail('bad_request', 400);
     const day = new Date().toISOString().slice(0, 10);
     if ((await countRequest(`assistant:${day}:${await hashIp(visitorIp(request), day)}`)) > DAILY_LIMIT) return fail('daily_limit', 429);
+    if (!provider.apiKey) return fail('not_configured', 503);
     return translateLines(provider, lang, lines);
   }
   // { estimate: { name, portion } }: numbers for a food the main reply left blank.
@@ -349,6 +424,7 @@ export async function POST(request: Request): Promise<Response> {
     if (!name) return fail('bad_request', 400);
     const day = new Date().toISOString().slice(0, 10);
     if ((await countRequest(`assistant:${day}:${await hashIp(visitorIp(request), day)}`)) > DAILY_LIMIT) return fail('daily_limit', 429);
+    if (!provider.apiKey) return fail('not_configured', 503);
     return estimateFood(provider, name, typeof est.portion === 'string' ? est.portion.trim().slice(0, 60) : '');
   }
   if (!input) return fail('bad_request', 400);
@@ -360,64 +436,87 @@ export async function POST(request: Request): Promise<Response> {
     { role: 'system', content: `${INSTRUCTIONS}\n\n<context>\n${JSON.stringify(input.context).slice(0, 60_000)}\n</context>` },
     ...input.messages,
   ];
-  const isGptOss = /(^|\/)gpt-oss/i.test(provider.model);
-  const ask = (messages: Array<{ role: string; content: string }>, jsonMode: boolean) =>
-    fetch(`${provider.baseUrl}/chat/completions`, {
+  const sorter = sortingProvider();
+  const isGptOss = /(^|\/)gpt-oss/i.test(sorter.model);
+  // Sorting is extraction: no randomness and only a little thinking. OpenAI: strict structured outputs (always the
+  // right shape). Groq: JSON mode, as before. A setting the model refuses (gpt-5-mini only allows its default
+  // temperature) is dropped and the request sent again, never shown as an error.
+  const settings: Record<string, unknown> =
+    sorter.name === 'openai'
+      ? { temperature: 0, reasoning_effort: 'low', max_completion_tokens: 8000, response_format: { type: 'json_schema', json_schema: REPLY_SCHEMA } }
+      : { temperature: 0, reasoning_effort: 'low', max_completion_tokens: 5000, response_format: { type: 'json_object' }, ...(isGptOss ? { include_reasoning: false } : {}) };
+  for (const p of refusedSettings) if (p.startsWith(`${sorter.model}:`)) delete settings[p.slice(sorter.model.length + 1)];
+  const ask = (messages: Array<{ role: string; content: string }>) =>
+    fetch(`${sorter.baseUrl}/chat/completions`, {
       method: 'POST',
-      headers: { authorization: `Bearer ${provider.apiKey}`, 'content-type': 'application/json' },
-      body: JSON.stringify({
-        model: provider.model,
-        messages,
-        // Sorting is extraction: no randomness, and only a little thinking (thinking tokens count toward the rate limit).
-        temperature: 0,
-        reasoning_effort: 'low',
-        // room for its short thinking AND a long list of actions (a cut-off reply is invalid JSON)
-        max_completion_tokens: 5000,
-        ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
-        ...(isGptOss ? { include_reasoning: false } : {}),
-      }),
+      headers: { authorization: `Bearer ${sorter.apiKey}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: sorter.model, messages, ...settings }),
       signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
     });
-  /** One request: the parsed reply, or why it couldn't be used (and the raw text, for the device's own console). */
+  /** Which optional setting a 400 error is about (only ones that are safe to leave out). */
+  const refused = async (res: Response): Promise<string | null> => {
+    const body = await res.clone().text().catch(() => '');
+    let param = '';
+    try {
+      param = String((JSON.parse(body) as { error?: { param?: unknown } }).error?.param ?? '');
+    } catch {
+      /* not JSON */
+    }
+    const optional = ['temperature', 'reasoning_effort', 'include_reasoning', 'response_format'];
+    if (optional.includes(param) && param in settings) return param;
+    const named = optional.find((p) => p in settings && body.includes(p));
+    if (named) return named;
+    // Groq: a model that can't do JSON mode is asked plainly (the reply is still JSON), as before.
+    return sorter.name === 'groq' && 'response_format' in settings ? 'response_format' : null;
+  };
+  /** One request: the reply, or why it couldn't be used (and the raw text, for the device's own console). */
   const attempt = async (messages: Array<{ role: string; content: string }>) => {
-    let res = await ask(messages, true);
-    if (res.status === 400) res = await ask(messages, false); // a model without JSON mode: ask plainly, the reply is still JSON
+    let res = await ask(messages);
+    for (let i = 0; i < 3 && res.status === 400; i++) {
+      const p = await refused(res);
+      if (!p) break;
+      console.error(`[assistant] provider refused a setting, sending without it: param=${p} model=${sorter.model}`);
+      delete settings[p];
+      if (p !== 'response_format') refusedSettings.add(`${sorter.model}:${p}`);
+      res = await ask(messages);
+    }
     if (res.status === 429) {
       // Rate limited by the AI provider: wait a moment (as it asks, at most 3 s) and try once more.
       const after = Number(res.headers.get('retry-after'));
       console.error('[assistant] provider rate limited, retrying once');
       await new Promise((r) => setTimeout(r, Number.isFinite(after) && after > 0 ? Math.min(after * 1000, 3000) : 1500));
-      res = await ask(messages, true);
+      res = await ask(messages);
     }
-    if (!res.ok) return { status: res.status, reply: null, raw: '', finish: '' };
-    const data = (await res.json().catch(() => null)) as { choices?: Array<{ message?: { content?: unknown }; finish_reason?: unknown }> } | null;
+    if (!res.ok) return { status: res.status, read: null, raw: '', finish: '' };
+    const data = (await res.json().catch(() => null)) as { choices?: Array<{ message?: { content?: unknown; refusal?: unknown }; finish_reason?: unknown }> } | null;
     const raw = typeof data?.choices?.[0]?.message?.content === 'string' ? (data.choices[0].message.content as string) : '';
-    return { status: res.status, reply: parseReply(raw), raw, finish: String(data?.choices?.[0]?.finish_reason ?? '') };
+    return { status: res.status, read: readReply(raw), raw, finish: String(data?.choices?.[0]?.finish_reason ?? '') };
   };
 
   let first: Awaited<ReturnType<typeof attempt>>;
   try {
     first = await attempt(chat);
   } catch {
-    console.error('[assistant] provider unreachable');
+    console.error(`[assistant] provider unreachable: provider=${sorter.name}`);
     return fail('provider_unreachable', 502);
   }
   if (first.status === 429) return fail('rate_limited', 503);
   if (first.status !== 200) {
-    console.error(`[assistant] provider error: status=${first.status} model=${provider.model}`);
+    console.error(`[assistant] provider error: status=${first.status} provider=${sorter.name} model=${sorter.model}`);
     return fail('provider_error', 502);
   }
-  if (first.reply) return json(first.reply);
+  if (first.read && 'reply' in first.read) return json(first.read.reply);
 
-  // Invalid or cut-off output: ask once more for valid JSON only. (Logged without any of their words.)
+  // Not valid: sent back once with what was wrong, for a corrected version. (Logged without any of their words.)
+  const problem = first.read && 'error' in first.read ? first.read.error : 'The reply was empty.';
   console.error(`[assistant] unreadable reply, repairing: length=${first.raw.length} finish_reason=${first.finish || '-'}`);
   try {
     const second = await attempt([
       ...chat,
       ...(first.raw ? [{ role: 'assistant', content: first.raw.slice(0, 6000) }] : []),
-      { role: 'system', content: 'Your last reply was not one valid, complete JSON object. Reply again with ONLY that JSON object, in the exact format described, nothing before or after it. Keep it short.' },
+      { role: 'system', content: `Your last reply could not be used: ${problem} Reply again with ONLY the corrected JSON object, in the exact format described, nothing before or after it.` },
     ]);
-    if (second.reply) return json(second.reply);
+    if (second.read && 'reply' in second.read) return json(second.read.reply);
     if (second.status === 429) return fail('rate_limited', 503);
     console.error(`[assistant] still unreadable after repair: status=${second.status} length=${second.raw.length} finish_reason=${second.finish || '-'}`);
     // The raw text goes back to their own device only, for its console; never into the app's view.
