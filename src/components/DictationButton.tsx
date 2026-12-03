@@ -1,5 +1,16 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { MAX_RECORDING_MS, appendDictation, canDictate, pickFormat, transcribe, type DictationError } from '../lib/dictation';
+import {
+  INTERRUPTED_EMPTY_NOTE,
+  INTERRUPTED_NOTE,
+  MAX_RECORDING_MS,
+  appendDictation,
+  canDictate,
+  keepScreenAwake,
+  pickFormat,
+  transcribe,
+  watchForInterruption,
+  type DictationError,
+} from '../lib/dictation';
 
 type Props = {
   /** The field's current text: dictated words are added after it. */
@@ -48,6 +59,10 @@ export default function DictationButton({ value, onChange, maxLength, label, chi
   const timers = useRef<number[]>([]);
   const request = useRef<AbortController | null>(null);
   const mounted = useRef(true);
+  /** Lets go of the screen wake lock and stops watching for the screen locking (only held while recording). */
+  const letGo = useRef<() => void>(() => undefined);
+  /** The recording was cut short by the screen locking or leaving the app. */
+  const interrupted = useRef(false);
 
   function clearTimers() {
     timers.current.forEach((t) => window.clearInterval(t));
@@ -63,6 +78,7 @@ export default function DictationButton({ value, onChange, maxLength, label, chi
     mounted.current = true;
     return () => {
       mounted.current = false;
+      letGo.current();
       clearTimers();
       request.current?.abort();
       const r = recorder.current;
@@ -110,13 +126,28 @@ export default function DictationButton({ value, onChange, maxLength, label, chi
     };
     r.onstop = () => void finish(r.mimeType);
     r.onerror = () => {
+      letGo.current();
       clearTimers();
       releaseMic();
       chunks.current = [];
       gentleFail();
     };
     recorder.current = r;
-    r.start(1000);
+    r.start(1000); // in 1-second pieces, so an interruption loses as little as possible
+    interrupted.current = false;
+    // Keep the screen awake while recording; if it locks (or they leave the app) anyway, end the recording there
+    // and keep what was said until then: a phone doesn't record while Thrive is hidden.
+    const release = keepScreenAwake();
+    const unwatch = watchForInterruption(() => {
+      interrupted.current = true;
+      if (mounted.current) setPhase('writing');
+      stop();
+    });
+    letGo.current = () => {
+      release();
+      unwatch();
+      letGo.current = () => undefined;
+    };
 
     const began = Date.now();
     setElapsed(0);
@@ -126,6 +157,7 @@ export default function DictationButton({ value, onChange, maxLength, label, chi
   }
 
   function stop() {
+    letGo.current();
     clearTimers();
     const r = recorder.current;
     if (r && r.state !== 'inactive') r.stop(); // → finish()
@@ -137,7 +169,14 @@ export default function DictationButton({ value, onChange, maxLength, label, chi
     chunks.current = []; // the app keeps no copy
     recorder.current = null;
     if (!mounted.current) return;
-    if (audio.size === 0) return gentleFail();
+    const wasInterrupted = interrupted.current;
+    interrupted.current = false;
+    if (audio.size === 0) {
+      if (!wasInterrupted) return gentleFail();
+      setPhase('idle');
+      setNote(INTERRUPTED_EMPTY_NOTE);
+      return;
+    }
 
     setPhase('writing');
     const controller = new AbortController();
@@ -147,7 +186,7 @@ export default function DictationButton({ value, onChange, maxLength, label, chi
       if (!mounted.current) return;
       setPhase('idle');
       if (!text.trim()) {
-        setNote('I didn’t catch any words that time.');
+        setNote(wasInterrupted ? INTERRUPTED_EMPTY_NOTE : 'I didn’t catch any words that time.');
         return;
       }
       const { value: current, onChange: change } = latest.current;
@@ -157,6 +196,8 @@ export default function DictationButton({ value, onChange, maxLength, label, chi
         setNote('Some of it didn’t fit in this field.');
       }
       change(next);
+      // Never pretend the whole thing was caught: say plainly that it stopped when the screen locked.
+      if (wasInterrupted) setNote(INTERRUPTED_NOTE);
     } catch (e) {
       gentleFail(e === 'daily_limit' ? 'daily_limit' : 'failed');
     } finally {

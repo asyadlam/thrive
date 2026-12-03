@@ -5,7 +5,7 @@ import { AssistantError, askAssistant, translateLines, type AssistantMessage, ty
 import { applyUndo, type UndoSnapshot } from '../lib/undo';
 import { notifyDataChanged } from '../lib/dataEvents';
 import { getAssistantDay } from '../lib/assistantContext';
-import { MAX_RECORDING_MS, canDictate, pickFormat, transcribe } from '../lib/dictation';
+import { INTERRUPTED_EMPTY_NOTE, INTERRUPTED_NOTE, MAX_RECORDING_MS, canDictate, keepScreenAwake, pickFormat, transcribe, watchForInterruption } from '../lib/dictation';
 import { todayKey } from '../lib/journal';
 
 /** The assistant lives on Daily Sprout only (every day view of it); null on every other page. */
@@ -67,6 +67,10 @@ export default function VoiceAssistant() {
   /** When the recording now being worked on was sent (0 = nothing running). The "busy" lock. */
   const busySince = useRef(0);
   const alive = useRef(true);
+  /** Lets go of the screen wake lock and stops watching for the screen locking (only held while listening). */
+  const letGo = useRef<() => void>(() => undefined);
+  /** This recording was cut short by the screen locking or leaving the app. */
+  const interrupted = useRef(false);
   const hush = useRef<{ timer: number; ctx: AudioContext } | null>(null);
 
   /** Stops watching for silence. */
@@ -144,6 +148,7 @@ export default function VoiceAssistant() {
     alive.current = true;
     return () => {
       alive.current = false;
+      letGo.current();
       window.clearTimeout(capTimer.current);
       request.current?.abort();
       const r = recorder.current;
@@ -209,13 +214,28 @@ export default function VoiceAssistant() {
     };
     r.onstop = () => void finish(r.mimeType);
     recorder.current = r;
-    r.start(1000);
+    r.start(1000); // in 1-second pieces, so an interruption loses as little as possible
+    interrupted.current = false;
+    // Keep the screen awake while listening. If it locks (or they leave the app) anyway, listening ends right
+    // there: a phone doesn't record while Thrive is hidden. What was said until then is still used.
+    const release = keepScreenAwake();
+    const unwatch = watchForInterruption(() => {
+      interrupted.current = true;
+      if (alive.current) setPhase('working');
+      stop();
+    });
+    letGo.current = () => {
+      release();
+      unwatch();
+      letGo.current = () => undefined;
+    };
     setPhase('listening');
     watchSilence(stream.current);
     capTimer.current = window.setTimeout(stop, MAX_RECORDING_MS);
   }
 
   function stop() {
+    letGo.current();
     window.clearTimeout(capTimer.current);
     stopHush();
     const r = recorder.current;
@@ -228,9 +248,11 @@ export default function VoiceAssistant() {
     chunks.current = []; // no copy of the recording is kept
     recorder.current = null;
     if (!alive.current) return;
+    const wasInterrupted = interrupted.current;
+    interrupted.current = false;
     if (audio.size === 0) {
       setPhase('idle');
-      show(['I didn’t hear anything that time. Tap the mic and try again.']);
+      show([wasInterrupted ? INTERRUPTED_EMPTY_NOTE : 'I didn’t hear anything that time. Tap the mic and try again.']);
       return;
     }
     setPhase('working');
@@ -247,7 +269,7 @@ export default function VoiceAssistant() {
     try {
       words = (await transcribe(audio, controller.signal)).trim();
       if (!words) {
-        show(['I didn’t catch any words that time. Tap the mic and try again.']);
+        show([wasInterrupted ? INTERRUPTED_EMPTY_NOTE : 'I didn’t catch any words that time. Tap the mic and try again.']);
         return;
       }
       // An open question? Then this recording is the answer to it.
@@ -267,7 +289,8 @@ export default function VoiceAssistant() {
       pending.current = result.question
         ? { chat: [...chat, { role: 'assistant', content: result.question }], at: Date.now(), held: result.held }
         : null;
-      if (alive.current) show(result.lines, result.question);
+      // Never pretend the whole thing was heard: say plainly that it stopped when the screen locked.
+      if (alive.current) show(wasInterrupted ? [...result.lines, INTERRUPTED_NOTE] : result.lines, result.question);
     } catch (e) {
       if (!alive.current) return;
       if (timedOut) {

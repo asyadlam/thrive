@@ -172,6 +172,38 @@ export const replaceFood = (date: string, id: string, food: FoodDraft) =>
     }),
   }));
 
+/**
+ * A food fixed by hand on Daily Sprout: new name and numbers, and whether it's an estimate, in the same place
+ * with the same id. Everything else about it (count, portion, how it was worked out) stays as it was. A blank
+ * number is saved blank. Changed numbers aren't remembered as this food's usual ones.
+ */
+export const editFood = (
+  date: string,
+  id: string,
+  next: { name: string; calories: number | null; protein: number | null; sugar: number | null; addedSugar: number | null; estimate: boolean },
+) =>
+  change(date, (d) => ({
+    ...d,
+    foods: d.foods.map((f) => {
+      if (f.id !== id) return f;
+      const numbersChanged = f.calories !== next.calories || f.protein !== next.protein || f.sugar !== next.sugar || f.addedSugar !== next.addedSugar;
+      // New numbers: a "scaled from…" note or an eaten amount would no longer be true.
+      const { estimate: _was, scaled: _scaled, amount: _amount, ...kept } = f;
+      void _was;
+      const rest = numbersChanged ? kept : { ...kept, ...(_scaled ? { scaled: _scaled } : {}), ...(_amount ? { amount: _amount } : {}) };
+      return {
+        ...rest,
+        name: next.name.trim().slice(0, 60),
+        calories: next.calories,
+        protein: next.protein,
+        sugar: next.sugar,
+        addedSugar: next.addedSugar,
+        ...(next.estimate ? { estimate: true as const } : {}),
+        ...(numbersChanged ? { edited: true as const } : {}),
+      };
+    }),
+  }));
+
 /** Changes a to-do's words (same place, same tick). */
 export const renameTodo = (date: string, id: string, text: string) =>
   change(date, (d) => ({ ...d, todos: d.todos.map((t) => (t.id === id ? { ...t, text: text.trim().slice(0, 140) } : t)) }));

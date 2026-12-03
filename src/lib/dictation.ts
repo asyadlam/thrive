@@ -49,3 +49,79 @@ export async function transcribe(audio: Blob, signal?: AbortSignal): Promise<str
   if (typeof data.text !== 'string') throw 'failed' satisfies DictationError; // e.g. no server function running
   return data.text;
 }
+
+/* ------------------------------ staying awake, and noticing when it didn't ------------------------------ */
+
+/** The message after a recording was cut short by the screen locking or leaving the app. */
+export const INTERRUPTED_NOTE = 'Recording stopped when your screen locked or you left Thrive. I kept what you said up to then. Tap the mic to continue.';
+/** …and when nothing had been caught before that. */
+export const INTERRUPTED_EMPTY_NOTE = 'Recording stopped when your screen locked or you left Thrive, before I caught any words. Tap the mic to try again.';
+
+type WakeLockSentinelLike = { released: boolean; release: () => Promise<void>; addEventListener: (type: 'release', fn: () => void) => void };
+
+/**
+ * Keeps the screen awake while one recording is running (Screen Wake Lock API, where the browser has it).
+ * Returns the function that lets it go. If the system drops the lock while the recording is still running and the
+ * page is visible again, it's taken again. Never shows an error: without it, recording simply works as before.
+ */
+export function keepScreenAwake(): () => void {
+  const wakeLock = (navigator as Navigator & { wakeLock?: { request: (type: 'screen') => Promise<WakeLockSentinelLike> } }).wakeLock;
+  if (!wakeLock) return () => undefined;
+  let active = true;
+  let sentinel: WakeLockSentinelLike | null = null;
+  const take = () => {
+    if (!active || document.visibilityState !== 'visible' || (sentinel && !sentinel.released)) return;
+    wakeLock
+      .request('screen')
+      .then((s) => {
+        if (!active) {
+          void s.release().catch(() => undefined);
+          return;
+        }
+        sentinel = s;
+        s.addEventListener('release', () => {
+          if (active && document.visibilityState === 'visible') take();
+        });
+      })
+      .catch(() => undefined); // not allowed right now (battery saver, not visible…): recording carries on
+  };
+  const onVisible = () => {
+    if (document.visibilityState === 'visible') take();
+  };
+  document.addEventListener('visibilitychange', onVisible);
+  take();
+  return () => {
+    active = false;
+    document.removeEventListener('visibilitychange', onVisible);
+    const s = sentinel;
+    sentinel = null;
+    if (s && !s.released) void s.release().catch(() => undefined);
+  };
+}
+
+/**
+ * Calls `onInterrupted` once if the page is hidden during a recording (screen locked, app or tab switched): phones
+ * stop capturing audio then, so the recording must end there rather than seem to carry on. Returns the unwatch.
+ */
+export function watchForInterruption(onInterrupted: () => void): () => void {
+  let done = false;
+  const fire = () => {
+    if (done) return;
+    done = true;
+    stopWatching();
+    onInterrupted();
+  };
+  const onVisibility = () => {
+    if (document.visibilityState === 'hidden') fire();
+  };
+  const stopWatching = () => {
+    document.removeEventListener('visibilitychange', onVisibility);
+    window.removeEventListener('pagehide', fire);
+  };
+  document.addEventListener('visibilitychange', onVisibility);
+  window.addEventListener('pagehide', fire);
+  return () => {
+    done = true;
+    stopWatching();
+  };
+}

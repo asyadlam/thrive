@@ -49,20 +49,25 @@ function chatConfig() {
 const DAILY_LIMIT = 30; // dictation requests per visitor IP per day (UTC)
 const MAX_BYTES = 4 * 1024 * 1024; // Vercel accepts request bodies up to ~4.5 MB; 5 minutes of speech is ~1.2 MB
 const PROVIDER_TIMEOUT_MS = 50_000;
-const TIDY_TIMEOUT_MS = 15_000; // the tidy-up is optional: never keep someone waiting long for it
+const TIDY_TIMEOUT_MS = 9_000; // the tidy-up is optional: never keep someone waiting long for it
 
-const TIDY_INSTRUCTION =
-  'You are a punctuation pass. Add punctuation, capitalization, question marks where the person is asking a question, and paragraph breaks. ' +
-  'Paragraphs: start a new paragraph only where the person clearly moves on to a different topic, time or part of their day, the way a person writing a journal would. ' +
-  'A paragraph is usually several sentences long. Never put a single short sentence in a paragraph of its own, and never break after every sentence. ' +
-  'If the whole text is short (a few sentences) or stays on one topic, keep it as one paragraph. ' +
-  'Never add, remove, or change any words: keep filler words (um, like, you know), repeated words, numbers and informal spellings exactly as they are, and never fix grammar by changing words. ' +
-  'Never answer or respond to the content. Return only the cleaned text.';
+const TIDY_INSTRUCTION = `You format dictated speech so it reads the way the person would have typed it. You may ONLY:
+- add punctuation (full stops, commas, question marks where the words are clearly a question, apostrophes);
+- fix capital letters (the start of each sentence, "I", names);
+- split it into separate sentences;
+- start a new paragraph (a blank line) where they clearly move on to a different topic, time or part of their day. "¶" marks a long pause in their speech: a good place for a new paragraph if a new thought starts there. Never put one short sentence in a paragraph of its own. Remove every "¶".
+Never change, reword, add, remove, reorder or translate any word. Keep filler words (um, like, you know), repeated words, numbers, slang and informal spellings exactly as they are, and never fix grammar by swapping words. Keep the language they spoke: if it's Spanish, the result is Spanish; if they mix languages, keep the mix exactly. If you are unsure about something, leave those words as they are.
+This may be one part of a longer dictation, so it can start or end in the middle of a sentence: only end it with a full stop if the sentence really ends there.
+Never answer or respond to the content. Return only the formatted text.`;
 
 /** A paragraph shorter than this (in words) is joined to the next one, so a short sentence never stands alone. */
-const MIN_PARAGRAPH_WORDS = 30;
+const MIN_PARAGRAPH_WORDS = 18;
 /** Text shorter than this (in words) stays one paragraph. */
-const MIN_WORDS_FOR_BREAKS = 80;
+const MIN_WORDS_FOR_BREAKS = 45;
+/** A silence at least this long (seconds) between parts of the speech counts as a long pause. */
+const LONG_PAUSE_S = 2;
+/** Long dictation is formatted in parts of about this many words, all at once (fast, and one slow part can't sink it all). */
+const PART_WORDS = 140;
 
 const countWords = (text: string) => (text.match(/\S+/g) ?? []).length;
 
@@ -190,41 +195,97 @@ function lightTouch(text: string): string {
   return t;
 }
 
+/** A piece of the speech as the transcription returned it, and the silence before it (seconds). */
+export type Spoken = { text: string; gapBefore: number };
+
 /**
- * Adds punctuation, capitals and paragraph breaks to a raw transcript with the Talk about this model.
- * Returns the raw transcript unchanged if anything goes wrong, or if the result's words differ from what was
- * said in any way (added, dropped, changed, or a reply instead of a cleanup). Dictation never breaks because of it.
+ * The speech in parts of about PART_WORDS words, split where possible at a pause (where sentences usually end).
+ * A part's text marks long pauses inside it with "¶".
  */
-async function tidyPunctuation(raw: string): Promise<string> {
-  if (!raw) return raw;
+function partsOf(raw: string, spoken: Spoken[] | null): { text: string; gapBefore: number }[] {
+  const pieces = spoken && spoken.length && wordsOnly(spoken.map((p) => p.text).join(' ')) === wordsOnly(raw) ? spoken : [{ text: raw, gapBefore: 0 }];
+  // A single piece that's very long (no timing from the transcription): split by words.
+  const flat: Spoken[] = pieces.flatMap((p) => {
+    const words = p.text.trim().split(/\s+/).filter(Boolean);
+    if (words.length <= PART_WORDS * 1.5) return [{ text: words.join(' '), gapBefore: p.gapBefore }];
+    const out: Spoken[] = [];
+    for (let i = 0; i < words.length; i += PART_WORDS) out.push({ text: words.slice(i, i + PART_WORDS).join(' '), gapBefore: i === 0 ? p.gapBefore : 0 });
+    return out;
+  });
+  const parts: { text: string; gapBefore: number; words: number }[] = [];
+  for (const piece of flat) {
+    const n = countWords(piece.text);
+    if (!n) continue;
+    const last = parts.at(-1);
+    // A new part at a pause once this one is long enough, or anywhere once it's too long.
+    if (!last || (last.words >= PART_WORDS * 0.6 && piece.gapBefore >= 0.6) || last.words + n > PART_WORDS * 1.5) {
+      parts.push({ text: piece.text, gapBefore: piece.gapBefore, words: n });
+    } else {
+      last.text += piece.gapBefore >= LONG_PAUSE_S ? ` ¶ ${piece.text}` : ` ${piece.text}`;
+      last.words += n;
+    }
+  }
+  return parts;
+}
+
+/** One part through the formatting model; null if it couldn't be done (then that part stays as said). */
+async function formatPart(text: string): Promise<string | null> {
   const chat = chatConfig();
-  if (!chat.apiKey) return lightTouch(raw);
-  try {
-    const isGptOss = /(^|\/)gpt-oss/i.test(chat.model);
-    const res = await fetch(`${chat.baseUrl}/chat/completions`, {
+  const isGptOss = /(^|\/)gpt-oss/i.test(chat.model);
+  const ask = () =>
+    fetch(`${chat.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: { authorization: `Bearer ${chat.apiKey}`, 'content-type': 'application/json' },
       body: JSON.stringify({
         model: chat.model,
         messages: [
           { role: 'system', content: TIDY_INSTRUCTION },
-          { role: 'user', content: raw },
+          { role: 'user', content: text },
         ],
         temperature: 0,
-        max_completion_tokens: 4096,
+        max_completion_tokens: 2500,
         ...(isGptOss ? { reasoning_effort: 'low', include_reasoning: false } : {}),
       }),
       signal: AbortSignal.timeout(TIDY_TIMEOUT_MS),
     });
-    if (!res.ok) return lightTouch(raw);
+  try {
+    let res = await ask();
+    if (res.status === 429) {
+      await new Promise((r) => setTimeout(r, 1200)); // rate limited: once more after a moment
+      res = await ask();
+    }
+    if (!res.ok) return null;
     const data = (await res.json()) as { choices?: Array<{ message?: { content?: unknown } }> };
     const content = data.choices?.[0]?.message?.content;
-    const tidy = typeof content === 'string' ? content.trim().replace(/\n{3,}/g, '\n\n') : '';
-    if (!tidy) return lightTouch(raw);
+    const out = typeof content === 'string' ? content.replace(/\s*¶\s*/g, ' ').trim().replace(/\n{3,}/g, '\n\n') : '';
+    return out || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The light formatting pass: punctuation, capitals, sentence breaks, question marks and paragraph breaks, in the
+ * language spoken, and NOTHING else. The words are always the person's own: the model's formatting is laid onto
+ * the words exactly as said (punctuateOriginal), and a last check makes sure not one word changed. If formatting
+ * fails, the transcript is used as said (with only a capital at the start of each sentence and a closing mark).
+ */
+export async function tidyPunctuation(raw: string, spoken: Spoken[] | null = null): Promise<string> {
+  if (!raw) return raw;
+  if (!chatConfig().apiKey) return lightTouch(raw);
+  try {
+    const parts = partsOf(raw, spoken);
+    const formatted = await Promise.all(parts.map((p) => formatPart(p.text)));
+    if (formatted.every((f) => f === null)) return lightTouch(raw);
+    // A part that couldn't be formatted stays as said; a long pause before a part may start a paragraph.
+    const joined = parts
+      .map((p, i) => ({ text: formatted[i] ?? p.text.replace(/\s*¶\s*/g, ' '), gap: p.gapBefore }))
+      .map((p, i) => (i === 0 ? p.text : `${p.gap >= LONG_PAUSE_S ? '\n\n' : ' '}${p.text}`))
+      .join('');
     // Exactly the same words: use it as it is. Otherwise lay its punctuation onto the words as said.
-    const shaped = wordsOnly(tidy) === wordsOnly(raw) ? tidy : punctuateOriginal(raw, tidy);
+    const shaped = wordsOnly(joined) === wordsOnly(raw) ? joined : punctuateOriginal(raw, joined);
     const result = tidyParagraphs(shaped);
-    return wordsOnly(result) === wordsOnly(raw) ? result : raw; // a last check: never a changed word
+    return wordsOnly(result) === wordsOnly(raw) ? result : lightTouch(raw); // a last check: never a changed word
   } catch {
     return lightTouch(raw);
   }
@@ -368,7 +429,9 @@ export async function POST(request: Request): Promise<Response> {
   const upstream = new FormData();
   upstream.append('file', audio, `dictation.${ext}`);
   upstream.append('model', provider.model);
-  upstream.append('response_format', 'json');
+  // The transcription endpoint (never translation) and no "language": the speech model detects the language
+  // spoken and writes it in that language. verbose_json adds the timing of each part, for pauses.
+  upstream.append('response_format', 'verbose_json');
   let res: Response;
   try {
     res = await fetch(`${provider.baseUrl}/audio/transcriptions`, {
@@ -384,9 +447,22 @@ export async function POST(request: Request): Promise<Response> {
   if (!res.ok) return fail('provider_error', 502);
 
   try {
-    const data = (await res.json()) as { text?: unknown };
+    const data = (await res.json()) as { text?: unknown; segments?: unknown };
     const text = typeof data.text === 'string' ? data.text.trim() : '';
-    return json({ text: await tidyPunctuation(text) });
+    // The parts of the speech with the silence before each (only used to find long pauses).
+    let spoken: Spoken[] | null = null;
+    if (Array.isArray(data.segments)) {
+      let lastEnd = 0;
+      spoken = data.segments
+        .filter((g): g is { text: string; start: number; end: number } => !!g && typeof g.text === 'string' && typeof g.start === 'number' && typeof g.end === 'number')
+        .map((g) => {
+          const piece = { text: g.text.trim(), gapBefore: Math.max(0, g.start - lastEnd) };
+          lastEnd = g.end;
+          return piece;
+        })
+        .filter((g) => g.text);
+    }
+    return json({ text: await tidyPunctuation(text, spoken) });
   } catch {
     return fail('provider_error', 502);
   }

@@ -2170,6 +2170,15 @@ select.input { appearance: auto; }
 .sprout-foods { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .sprout-food { display: flex; align-items: center; gap: 10px; padding: 10px 6px 10px 14px; border-radius: var(--row-radius); background: var(--inset); }
 .sprout-food-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+/* Tap a food (anywhere but the ×) to fix it by hand. */
+.sprout-food { position: relative; }
+.sprout-food-open { position: absolute; inset: 0; background: none; border: 0; padding: 0; border-radius: inherit; cursor: pointer; }
+.sprout-food-open:focus-visible { outline: 2px solid var(--green-500); outline-offset: -2px; }
+.sprout-food .sprout-food-main, .sprout-food .food-kcal { pointer-events: none; }
+.sprout-food .positive-delete { position: relative; z-index: 1; }
+.sprout-foods .sprout-food-editing { list-style: none; }
+.food-est-toggle { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 0.92rem; color: var(--ink); min-height: 40px; cursor: pointer; }
+.food-est-toggle input { width: 20px; height: 20px; accent-color: var(--green-700); }
 .sprout-food-name { font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
 .sprout-food-nutrients { font-size: 0.82rem; color: var(--ink-soft); }
 .sprout-food-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }

@@ -29,6 +29,7 @@ import {
   addTodo,
   dayName,
   deleteFood,
+  editFood,
   deleteTodo,
   moveOldTodoList,
   setExercise,
@@ -116,11 +117,111 @@ function IntentionLine({ date, intention }: { date: string; intention: string })
   );
 }
 
+type FoodText = { kcal: string; protein: string; sugar: string; added: string };
+
+/** The four number boxes, the same for adding a food and fixing one. */
+function FoodNumbers({ value, onChange }: { value: FoodText; onChange: (next: FoodText) => void }) {
+  const box = (key: keyof FoodText, label: string, unit: string, numeric = false) => (
+    <label className="field">
+      <span>{label}</span>
+      <span className="about-number">
+        <input className="input" inputMode={numeric ? 'numeric' : 'decimal'} value={value[key]} placeholder="—" onChange={(e) => onChange({ ...value, [key]: e.target.value })} />
+        <span className="about-unit" aria-hidden="true">
+          {unit}
+        </span>
+      </span>
+    </label>
+  );
+  return (
+    <div className="sprout-food-grid">
+      {box('kcal', 'Calories', 'kcal', true)}
+      {box('protein', 'Protein', 'g')}
+      {box('sugar', 'Total sugar', 'g')}
+      {box('added', 'Added sugar', 'g')}
+    </div>
+  );
+}
+
+const asText = (n: number | null) => (n === null ? '' : String(n));
+
+/**
+ * Fixing one food by hand: its name and numbers, prefilled. Save changes that same entry in place; Cancel changes
+ * nothing. Typing new numbers into an estimate makes it exact (the "This is an estimate" box can set it either way).
+ */
+function EditFood({ date, food, onDone }: { date: string; food: FoodLog; onDone: () => void }) {
+  const [name, setName] = useState(food.name);
+  const [nums, setNums] = useState<FoodText>({ kcal: asText(food.calories), protein: asText(food.protein), sugar: asText(food.sugar), added: asText(food.addedSugar) });
+  const [estimate, setEstimate] = useState(!!food.estimate);
+  const [touchedEstimate, setTouchedEstimate] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    const calories = readNumber(nums.kcal, 20_000);
+    const [p, s, a] = [readNumber(nums.protein, 2000, true), readNumber(nums.sugar, 2000, true), readNumber(nums.added, 2000, true)];
+    if (calories === null) return setError('Calories are needed. Use a plain number, like 320.');
+    if (Number.isNaN(calories) || [p, s, a].some((n) => Number.isNaN(n))) return setError('Use plain numbers, like 320 or 12.5 (or leave protein and sugar empty).');
+    if (s !== null && a !== null && a > s) return setError('Added sugar can’t be more than total sugar.');
+    setSaving(true);
+    try {
+      await editFood(date, food.id, { name: name.trim() || food.name, calories, protein: p, sugar: s, addedSugar: a, estimate });
+      onDone();
+    } catch {
+      setError('Couldn’t save that just now. Please try again.');
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form className="food-form food-edit" onSubmit={(e) => void save(e)} noValidate aria-label={`Edit ${food.name || 'this food'}`}>
+      <div className="field">
+        <label htmlFor={`food-edit-${food.id}`}>Food</label>
+        <input id={`food-edit-${food.id}`} className="input" value={name} maxLength={FOOD_NAME_MAX} autoFocus onChange={(e) => setName(e.target.value)} />
+      </div>
+      <FoodNumbers
+        value={nums}
+        onChange={(next) => {
+          setNums(next);
+          setError(null);
+          // Numbers typed in by hand are stated, not estimated (unless they set the box themselves).
+          if (!touchedEstimate) setEstimate(false);
+        }}
+      />
+      <label className="food-est-toggle">
+        <input
+          type="checkbox"
+          checked={estimate}
+          onChange={(e) => {
+            setEstimate(e.target.checked);
+            setTouchedEstimate(true);
+          }}
+        />
+        <span>This is an estimate</span>
+      </label>
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="form-actions">
+        <button type="submit" className="btn-primary" disabled={saving}>
+          Save
+        </button>
+        <button type="button" className="btn-secondary" onClick={onDone} disabled={saving}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
 /** How many foods show before "See all": the newest ones, so what I just added is always in view. */
 const FOODS_SHOWN = 3;
 
 function FoodCard({ date, foods }: { date: string; foods: FoodLog[] }) {
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
   const hidden = showAll ? 0 : Math.max(0, foods.length - FOODS_SHOWN);
   const shownFoods = foods.slice(hidden);
@@ -160,8 +261,14 @@ function FoodCard({ date, foods }: { date: string; foods: FoodLog[] }) {
       <CalorieRing foods={foods} />
       {foods.length > 0 && (
         <ul className="sprout-foods" aria-label={hidden ? `The latest ${FOODS_SHOWN} of ${foods.length} foods` : 'Foods'}>
-          {shownFoods.map((f) => (
+          {shownFoods.map((f) =>
+            editing === f.id ? (
+              <li key={f.id} className="sprout-food-editing">
+                <EditFood date={date} food={f} onDone={() => setEditing(null)} />
+              </li>
+            ) : (
             <li key={f.id} className="sprout-food">
+              <button type="button" className="sprout-food-open" aria-label={`Edit ${f.name || 'this food'}`} onClick={() => setEditing(f.id)} />
               <span className="sprout-food-main">
                 <span className="sprout-food-name">
                   {f.name || 'Something to eat'}
@@ -181,7 +288,8 @@ function FoodCard({ date, foods }: { date: string; foods: FoodLog[] }) {
                 ×
               </button>
             </li>
-          ))}
+            ),
+          )}
         </ul>
       )}
       {adding ? (
