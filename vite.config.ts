@@ -3,6 +3,9 @@ import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
+  // The dev server and the preview server only ever listen on this computer (never --host / 0.0.0.0).
+  server: { host: 'localhost' },
+  preview: { host: 'localhost' },
   plugins: [
     react(),
     VitePWA({
