@@ -74,6 +74,28 @@ export async function moveTodos(from: string, to: string, which: 'open' | 'all' 
   return picked.length;
 }
 
+/**
+ * Moves these to-dos (by id) to another day: taken off the first day, added to the end of the other, kept as they
+ * are (same id, same tick). Returns how many moved.
+ */
+export async function moveTodosById(from: string, to: string, ids: string[]): Promise<number> {
+  if (from === to || !ids.length) return 0;
+  const wanted = new Set(ids);
+  let picked: Day['todos'] = [];
+  await updateHealthDay(from, (d) => {
+    picked = d.todos.filter((t) => wanted.has(t.id));
+    return { ...d, todos: d.todos.filter((t) => !wanted.has(t.id)) };
+  });
+  if (picked.length) {
+    await updateHealthDay(to, (d) => {
+      const have = new Set(d.todos.map((t) => t.id));
+      return { ...d, todos: [...d.todos, ...picked.filter((t) => !have.has(t.id))] };
+    });
+  }
+  notifyDataChanged();
+  return picked.length;
+}
+
 /* ---------- Foods ---------- */
 
 export type FoodDraft = {

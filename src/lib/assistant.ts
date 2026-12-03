@@ -23,7 +23,7 @@ import {
   deleteFood,
   deleteTodo,
   moveTodo,
-  moveTodos,
+  moveTodosById,
   renameTodo,
   replaceFood,
   setExercise,
@@ -675,6 +675,34 @@ async function runActions(
     if (Math.abs(daysBetween(realToday, date)) > ONE_YEAR_DAYS) { out.push(`Couldn’t do: ${what} on ${dateLabel(date)}, because that’s more than a year away.`); return null; }
     return date;
   };
+  /**
+   * The day to-dos come FROM: any day within a year either way. "Yesterday", "from Monday" (the most recent
+   * Monday), "November 20th" are read as past days; "next Friday", "in two weeks" as days ahead.
+   */
+  const sourceDay = (a: Record<string, unknown>, what: string): string | null => {
+    const when = str(a.fromWhen, 80);
+    const fromDate = typeof a.from === 'string' && isValidDayKey(a.from) ? a.from : null;
+    let date: string | null;
+    if (!when) date = fromDate ?? day;
+    else {
+      const ahead = /\b(next|coming|upcoming|in (a|an|one|two|three|four|\d+)|from now)\b/i.test(when) ? resolveSpokenDate(when, realToday, day) : null;
+      date = ahead ?? resolvePastDate(when, realToday, day) ?? resolveSpokenDate(when, realToday, day) ?? fromDate;
+    }
+    if (!date) { out.push(`Couldn’t do: ${what}, because I couldn’t work out which day “${when}” is.`); return null; }
+    if (Math.abs(daysBetween(realToday, date)) > ONE_YEAR_DAYS) { out.push(`Couldn’t do: ${what} from ${fullDate(date, realToday)}, because that’s more than a year away.`); return null; }
+    return date;
+  };
+  /** "today", "tomorrow", or the full date. */
+  const dayWords = (d: string) => (d === realToday ? 'today' : d === shiftDay(realToday, 1) ? 'tomorrow' : fullDate(d, realToday));
+  /** The to-do(s) a name means ("the dentist one"): words in common, or a close spelling. */
+  const namedTodos = (list: { id: string; text: string; done: boolean }[], spoken: string) => {
+    const key = spoken.toLowerCase().replace(/\b(the|my|one|to-?do|thing)\b/g, ' ').replace(/[^\p{L}\p{N} ]+/gu, ' ').trim().replace(/\s+/g, ' ');
+    if (!key) return [];
+    const hits = list.filter((t) => t.text.toLowerCase().includes(key) || key.split(' ').every((w) => w.length > 2 && t.text.toLowerCase().includes(w)));
+    if (hits.length) return hits.slice(0, 1);
+    const near = closest(spoken, list, (t) => t.text, 0.6);
+    return near ? [near] : [];
+  };
   /** "Cookie, about 160 cal" / "Cookie × 2, 300 cal". */
   const foodShort = (f: FoodLog) =>
     `${cap(f.name || 'a food')}${f.count && f.count > 1 ? ` × ${f.count}` : ''}, ${f.calories === null ? 'no calories' : `${f.estimate ? 'about ' : ''}${kcalText(f.calories)} cal`}`;
@@ -817,54 +845,64 @@ async function runActions(
           out.push(done ? `Checked off “${todo.text}”.` : `Unchecked “${todo.text}”.`);
           break;
         }
-        case 'move_todos': {
-          const from = anyDay(a.from, a.fromWhen);
-          const to = from && anyDay(a.to, a.when);
-          if (!from || !to) break;
-          if (from === to) { out.push('Couldn’t do: move the to-dos, because they’re already on that day.'); break; }
-          const all = a.which === 'all';
-          const before = (await getHealthDay(from))?.todos ?? [];
-          const n = await moveTodos(from, to, all ? 'all' : 'open');
-          const stayed = all ? 0 : before.filter((t) => t.done).length;
-          const rest = stayed ? ` ${stayed === 1 ? 'The finished one stays' : `The ${stayed} finished ones stay`} on ${onDay(from)}.` : '';
-          out.push(
-            n
-              ? `Moved ${n} ${n === 1 ? 'to-do' : 'to-dos'} from ${dateLabel(from)} to ${dateLabel(to)}.${rest}`
-              : `There were no ${all ? '' : 'unfinished '}to-dos on ${onDay(from)} to move.${rest}`,
-          );
-          break;
-        }
+        case 'move_todos':
         case 'copy_todos': {
-          // "Copy my to-dos from yesterday to today": the unfinished ones are added to the other day; the first
-          // day's list stays exactly as it is, and any already on the target list are skipped (never doubled).
-          const from = pastOrRecent(a.from, a.fromWhen, 'copy the to-dos');
+          // Bringing to-dos to another day. Copy (copy, bring over, carry over…) leaves the first day exactly as it
+          // is; move takes them off it. Unfinished ones only, unless "including the done ones"; or just the named
+          // one(s). Anything already on the target day is skipped, never doubled.
+          const moving = a.type === 'move_todos';
+          const verb = moving ? 'move' : 'copy';
+          const from = sourceDay(a, `${verb} the to-dos`);
           if (!from) break;
           const to = (a.to === undefined || a.to === null) && !str(a.when) ? day : anyDay(a.to, a.when);
           if (!to) break;
-          if (from === to) { out.push('Couldn’t do: copy the to-dos, because that’s the same day.'); break; }
-          const source = ((await getHealthDay(from))?.todos ?? []).filter((t) => !t.done && t.text.trim());
+          if (from === to) { out.push(`Couldn’t do: ${verb} the to-dos, because ${dayWords(to)} is the day they’re already on.`); break; }
+          const all = a.which === 'all';
+          const fromName = dayWords(from); // "today", "tomorrow" or the full date
+          const onFrom = from === realToday || from === shiftDay(realToday, 1) ? fromName : `on ${fromName}`;
+          const onSource = ((await getHealthDay(from))?.todos ?? []).filter((t) => t.text.trim());
+          const named = str(a.text, 140);
+          let picked = named ? namedTodos(onSource, named) : onSource.filter((t) => all || !t.done);
+          if (!picked.length) {
+            out.push(
+              named
+                ? `Couldn’t do: there’s no “${named}” to-do ${onFrom} to ${verb}.`
+                : `Couldn’t do: there are no ${all ? '' : 'unfinished '}to-dos ${onFrom} to ${verb}.`,
+            );
+            break;
+          }
           const target = [...((await getHealthDay(to))?.todos ?? [])];
-          let added = 0;
-          let skipped = 0;
-          for (const t of source) {
-            const same = target.some((x) => x.text.trim().toLowerCase() === t.text.trim().toLowerCase()) || !!closest(t.text, target, (x) => x.text, 0.85);
-            if (same) { skipped += 1; continue; }
-            const savedDay = await addTodo(to, t.text);
-            const made = savedDay?.todos?.at(-1);
-            if (made) { touch('todo', to, made.id); target.push(made); }
-            added += 1;
+          const already = (text: string) => target.some((x) => x.text.trim().toLowerCase() === text.trim().toLowerCase()) || !!closest(text, target, (x) => x.text, 0.85);
+          const skipped = picked.filter((t) => already(t.text));
+          picked = picked.filter((t) => !already(t.text));
+          let done = 0;
+          if (moving) {
+            done = await moveTodosById(from, to, picked.map((t) => t.id));
+            for (const t of picked) touch('todo', to, t.id);
+          } else {
+            for (const t of picked) {
+              const savedDay = await addTodo(to, t.text);
+              const made = savedDay?.todos?.at(-1);
+              if (made) { touch('todo', to, made.id); target.push(made); }
+              done += 1;
+            }
           }
           const n = (k: number) => `${k} ${k === 1 ? 'to-do' : 'to-dos'}`;
+          const skip = skipped.length ? ` ${skipped.length} ${skipped.length === 1 ? 'was' : 'were'} already here, skipped.` : '';
+          const stayed = !moving || all || named ? 0 : onSource.filter((t) => t.done).length;
+          const rest = moving
+            ? stayed ? ` The ${stayed === 1 ? 'finished one stays' : `${stayed} finished ones stay`} ${onFrom}.` : ''
+            : '';
           out.push(
-            !source.length
-              ? `There were no unfinished to-dos on ${dateLabel(from)} to copy.`
-              : `${added ? `Copied ${n(added)} from ${dateLabel(from)} to ${dateLabel(to)}` : `Nothing new to copy from ${dateLabel(from)}`}${skipped ? ` (${skipped === 1 ? '1 was' : `${skipped} were`} already there, so I skipped ${skipped === 1 ? 'it' : 'them'})` : ''}. ${dateLabel(from).charAt(0).toUpperCase() + dateLabel(from).slice(1)}’s list stays as it was.`,
+            done
+              ? `${moving ? 'Moved' : 'Copied'} ${named && done === 1 ? `“${picked[0].text}”` : n(done)} from ${fromName} to ${dayWords(to)}${moving ? `, and took ${done === 1 ? 'it' : 'them'} off ${fromName}` : ''}.${skip}${rest}`
+              : `Nothing new to ${verb} from ${fromName}: ${skipped.length === 1 ? 'it’s' : `all ${skipped.length} are`} already on ${dayWords(to)}’s list, so nothing changed.`,
           );
           break;
         }
         case 'move_todo': {
-          const from = anyDay(a.from, a.fromWhen);
-          const to = from && anyDay(a.to, a.when);
+          const from = sourceDay(a, 'move that to-do');
+          const to = from && ((a.to === undefined || a.to === null) && !str(a.when) ? day : anyDay(a.to, a.when));
           if (!from || !to) break;
           const todo = await findTodo(from, a.id, a.text);
           if (!todo) {
