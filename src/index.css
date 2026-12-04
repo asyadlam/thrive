@@ -2328,6 +2328,15 @@ select.input { appearance: auto; }
 .book-month { display: flex; flex-direction: column; gap: 4px; font-weight: 700; font-size: 0.9rem; color: var(--ink-soft); }
 .book-count { margin: 0; color: var(--ink); line-height: 1.5; }
 .book-make { align-self: flex-start; flex: none; padding: 0 22px; }
+.book-content { margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.book-content legend { padding: 0; margin-bottom: 6px; font-weight: 700; color: var(--ink); }
+.book-option { display: flex; align-items: flex-start; gap: 12px; min-height: 44px; padding: 10px 0; cursor: pointer; color: var(--ink); line-height: 1.35; }
+.book-option input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--green-700); }
+.book-option > span { display: flex; flex-direction: column; gap: 2px; }
+.book-option-sub { font-size: 0.85rem; color: var(--ink-soft); }
+.book-option.empty { color: var(--ink-faint); cursor: default; }
+.book-option.empty .book-option-sub { color: inherit; }
+.book-pick-one { margin: 0; color: var(--ink-soft); font-size: 0.92rem; }
 
 .book-viewer { position: fixed; inset: 0; z-index: 1000; background: var(--cream); display: flex; flex-direction: column; padding: calc(var(--safe-t) + 10px) 12px calc(var(--safe-b) + 10px); }
 .book-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
@@ -2340,7 +2349,8 @@ select.input { appearance: auto; }
 .book-layer { position: absolute; inset: 0; }
 .book-sheet { position: relative; background: var(--cream); font-family: 'Nunito', system-ui, sans-serif; }
 .book-paper { position: absolute; left: 14px; top: 14px; right: 14px; bottom: 14px; background: #fff; border-radius: 22px; }
-.book-rect, .book-text, .book-image, .book-link { position: absolute; }
+.book-rect, .book-text, .book-image, .book-link, .book-lines { position: absolute; }
+.book-lines { left: 0; top: 0; pointer-events: none; overflow: visible; }
 .book-text { white-space: pre; line-height: 1; }
 .book-image { object-fit: contain; }
 .book-link { background: transparent; border: 0; padding: 0; cursor: pointer; border-radius: 8px; }

@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { bookEntries, bookPeriod, talkCount, type PeriodChoice } from '../lib/bookData';
-import type { JournalEntry } from '../lib/journal';
+import { bookMaterial, bookPeriod, loadBookContent, saveBookContent, type BookContent, type BookMaterial, type PeriodChoice } from '../lib/bookData';
 import { todayKey } from '../lib/journal';
 import { loadSettings } from '../lib/settings';
 import { PET_ART } from './PetCompanion';
 import type { BookPage, LaidOutBook } from '../lib/bookLayout';
 
 /*
-  "Make my book" on Look back: pick a period, see how many entries it has, then flip through a little book made
-  from those entries and their saved talk summaries, and download it as a PDF. All on this device, no AI.
+  "Make my book" on Look back: pick a period, tick what goes in (journal entries, quick entries, dreams and
+  nightmares, a health journey summary), then flip through a little book made from it and download it as a PDF.
+  All on this device, no AI.
 */
 
 const CHOICES: { id: PeriodChoice; label: string }[] = [
@@ -31,30 +31,52 @@ export default function MakeBookCard() {
   const [choice, setChoice] = useState<PeriodChoice>('thisYear');
   const [picked, setPicked] = useState(today.slice(0, 7));
   const period = useMemo(() => bookPeriod(choice, picked, today), [choice, picked, today]);
-  const [entries, setEntries] = useState<JournalEntry[] | null>(null);
+  const [material, setMaterial] = useState<BookMaterial | null>(null);
+  const [content, setContent] = useState<BookContent>(() => loadBookContent());
   const [state, setState] = useState<'idle' | 'building' | 'error'>('idle');
   const [book, setBook] = useState<LaidOutBook | null>(null);
 
   useEffect(() => {
     if (!open) return;
     let active = true;
-    setEntries(null);
-    bookEntries(period)
-      .then((list) => active && setEntries(list))
-      .catch(() => active && setEntries([]));
+    setMaterial(null);
+    bookMaterial(period)
+      .then((m) => active && setMaterial(m))
+      .catch(() => active && setMaterial({ journal: [], quick: [], dreams: [], healthDays: [] }));
     return () => {
       active = false;
     };
   }, [open, period]);
 
+  // How many of each the period has; an option with none can't be ticked (and doesn't count as ticked).
+  const counts = { journal: material?.journal.length ?? 0, quick: material?.quick.length ?? 0, dreams: material?.dreams.length ?? 0, health: material?.healthDays.length ?? 0 };
+  const ticked = (k: keyof BookContent) => content[k] && counts[k] > 0;
+  const anyTicked = ticked('journal') || ticked('quick') || ticked('dreams') || ticked('health');
+  const toggle = (k: keyof BookContent) => {
+    const next = { ...content, [k]: !ticked(k) };
+    setContent(next);
+    saveBookContent(next);
+  };
+
   async function build() {
-    if (!entries?.length) return;
+    if (!material || !anyTicked) return;
     setState('building');
     try {
       const { layoutBook } = await import('../lib/bookLayout');
       const settings = loadSettings();
       const pet = settings.companion !== 'none' ? { src: PET_ART[settings.companion].pickerImage, label: settings.petName.trim() || PET_ART[settings.companion].label } : null;
-      setBook(await layoutBook({ period, entries, userName: settings.userName, pet, today }));
+      setBook(
+        await layoutBook({
+          period,
+          journal: ticked('journal') ? material.journal : [],
+          quick: ticked('quick') ? material.quick : [],
+          dreams: ticked('dreams') ? material.dreams : [],
+          health: ticked('health') ? { days: material.healthDays, calorieTarget: settings.calorieTarget } : null,
+          userName: settings.userName,
+          pet,
+          today,
+        }),
+      );
       setState('idle');
     } catch (err) {
       console.error('[Thrive Book] could not make the book', err);
@@ -62,9 +84,13 @@ export default function MakeBookCard() {
     }
   }
 
-  const count = entries?.length ?? 0;
-  const talks = entries ? talkCount(entries) : 0;
-  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  const nothing = material !== null && !counts.journal && !counts.quick && !counts.dreams && !counts.health;
+  const options: { key: keyof BookContent; label: string; sub?: string }[] = [
+    { key: 'journal', label: `Journal entries (${counts.journal})` },
+    { key: 'quick', label: `Quick entries (${counts.quick})` },
+    { key: 'dreams', label: `Dreams and nightmares (${counts.dreams})` },
+    { key: 'health', label: 'Health journey summary', sub: `A page of your numbers and a calories curve · ${counts.health} ${counts.health === 1 ? 'day' : 'days'} logged` },
+  ];
 
   return (
     <section className="card book-card" aria-labelledby="book-heading">
@@ -95,17 +121,32 @@ export default function MakeBookCard() {
               <input type="month" className="input" value={picked} max={today.slice(0, 7)} onChange={(e) => e.target.value && setPicked(e.target.value)} />
             </label>
           )}
-          <p className="book-count" role="status">
-            {entries === null
-              ? 'Counting…'
-              : count === 0
-                ? `There are no entries in ${period.shape === 'all' ? 'your journal' : period.label} yet, so there's nothing to put in a book. When you've written a few, come back and make one.`
-                : `${period.shape === 'all' ? 'All time' : period.label}: ${plural(count, 'entry', 'entries')}${talks ? ` and ${plural(talks, 'talk', 'talks')}` : ''}.`}
-          </p>
-          {count > 0 && (
-            <button type="button" className="btn-primary book-make" onClick={() => void build()} disabled={state === 'building'}>
-              {state === 'building' ? 'Making your book…' : 'Make the book'}
-            </button>
+          {(material === null || nothing) && (
+            <p className="book-count" role="status">
+              {material === null
+                ? 'Counting…'
+                : `There's nothing from ${period.shape === 'all' ? 'your Thrive' : period.label} to put in a book yet. When you've written a few entries, come back and make one.`}
+            </p>
+          )}
+          {material !== null && !nothing && (
+            <>
+              <fieldset className="book-content">
+                <legend>What goes in your book</legend>
+                {options.map((o) => (
+                  <label key={o.key} className={`book-option${counts[o.key] === 0 ? ' empty' : ''}`}>
+                    <input type="checkbox" checked={ticked(o.key)} disabled={counts[o.key] === 0} onChange={() => toggle(o.key)} />
+                    <span>
+                      <span className="book-option-label">{o.label}</span>
+                      {o.sub && <span className="book-option-sub">{o.sub}</span>}
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
+              {!anyTicked && <p className="book-pick-one">Pick at least one thing to include.</p>}
+              <button type="button" className="btn-primary book-make" onClick={() => void build()} disabled={state === 'building' || !anyTicked}>
+                {state === 'building' ? 'Making your book…' : 'Make the book'}
+              </button>
+            </>
           )}
           {state === 'error' && (
             <p className="form-error" role="alert">
@@ -135,6 +176,19 @@ function Page({ page, onJump }: { page: BookPage; onJump: (to: number) => void }
               {it.text}
             </span>
           );
+        if (it.kind === 'line') {
+          // All the lines of a page share one drawing, at the place of the first (so later dots sit on top).
+          if (page.items.findIndex((o) => o.kind === 'line') !== i) return null;
+          return (
+            <svg key={i} className="book-lines" width={PAGE_W} height={PAGE_H} viewBox={`0 0 ${PAGE_W} ${PAGE_H}`} aria-hidden="true">
+              {page.items.map((l, j) =>
+                l.kind === 'line' ? (
+                  <line key={j} x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} stroke={l.color} strokeWidth={l.width} strokeLinecap={l.dash ? 'butt' : 'round'} strokeDasharray={l.dash?.join(' ')} />
+                ) : null,
+              )}
+            </svg>
+          );
+        }
         if (it.kind === 'image') return <img key={i} className="book-image" src={it.src} alt="" style={{ left: it.x, top: it.y, width: it.w, height: it.h }} />;
         return <button key={i} type="button" className="book-link" aria-label={`Go to page ${it.toPage + 1}`} style={{ left: it.x, top: it.y, width: it.w, height: it.h }} onClick={() => onJump(it.toPage)} />;
       })}

@@ -1,8 +1,9 @@
 /*
-  Thrive Book: which entries go in a book, for which period. Everything comes from the journal already on this
-  device (regular journal only, not Dreams & Nightmares); nothing is sent anywhere and no AI is used.
+  Thrive Book: what goes in a book, for which period. Everything comes from what's already on this device (the
+  journal, Dreams & Nightmares, Health Journey days); nothing is sent anywhere and no AI is used.
 */
-import { listAllEntries, listEntriesBetween, talkSummariesOf, todayKey, type JournalEntry } from './journal';
+import { listAllEntries, listEntriesBetween, talkSummariesOf, todayKey, type Book, type JournalEntry } from './journal';
+import { listHealthDays, type HealthDay } from './health';
 
 export type PeriodChoice = 'thisMonth' | 'pickMonth' | 'thisYear' | 'lastYear' | 'all';
 
@@ -49,9 +50,52 @@ export function bookPeriod(choice: PeriodChoice, picked: string, today = todayKe
 }
 
 /** A period's entries, oldest first (by day, then by when each was written). */
-export async function bookEntries(period: BookPeriod): Promise<JournalEntry[]> {
-  const list = period.shape === 'all' ? await listAllEntries() : await listEntriesBetween(period.start, period.end);
-  return [...list].sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt));
+export async function bookEntries(period: BookPeriod, book: Book = 'journal'): Promise<JournalEntry[]> {
+  const list = period.shape === 'all' ? await listAllEntries(book) : await listEntriesBetween(period.start, period.end, book);
+  return [...list].sort((a, b) => a.date.localeCompare(b.date) || (a.createdAt ?? '').localeCompare(b.createdAt ?? ''));
+}
+
+/* ---------- What goes in the book ---------- */
+
+export type BookContent = { journal: boolean; quick: boolean; dreams: boolean; health: boolean };
+export const DEFAULT_CONTENT: BookContent = { journal: true, quick: true, dreams: true, health: false };
+const CONTENT_KEY = 'thrive.bookContent';
+
+/** The ticks from the last book made on this device (or the defaults). */
+export function loadBookContent(): BookContent {
+  try {
+    const raw = JSON.parse(localStorage.getItem(CONTENT_KEY) ?? 'null') as Partial<BookContent> | null;
+    if (!raw || typeof raw !== 'object') return { ...DEFAULT_CONTENT };
+    const pick = (k: keyof BookContent) => (typeof raw[k] === 'boolean' ? (raw[k] as boolean) : DEFAULT_CONTENT[k]);
+    return { journal: pick('journal'), quick: pick('quick'), dreams: pick('dreams'), health: pick('health') };
+  } catch {
+    return { ...DEFAULT_CONTENT };
+  }
+}
+export function saveBookContent(content: BookContent) {
+  try {
+    localStorage.setItem(CONTENT_KEY, JSON.stringify(content));
+  } catch {
+    /* fine: next time starts from the defaults */
+  }
+}
+
+/** A day with something health-related logged (foods, calories, steps, exercise, stretch, water or medications). */
+export const isLoggedHealthDay = (d: HealthDay) =>
+  d.calories !== null || !!d.foods?.length || d.steps !== null || !!d.exercise.trim() || !!d.stretch || d.water > 0 || d.meds.length > 0;
+
+/** Everything a period has to offer, sorted oldest first, for the counts and for the book itself. */
+export type BookMaterial = { journal: JournalEntry[]; quick: JournalEntry[]; dreams: JournalEntry[]; healthDays: HealthDay[] };
+
+export async function bookMaterial(period: BookPeriod): Promise<BookMaterial> {
+  const [entries, dreams, days] = await Promise.all([bookEntries(period), bookEntries(period, 'dreams').catch(() => []), listHealthDays().catch(() => [])]);
+  const inPeriod = (date: string) => period.shape === 'all' || (date >= period.start && date <= period.end);
+  return {
+    journal: entries.filter((e) => e.type === 'talk'),
+    quick: entries.filter((e) => e.type === 'quick'),
+    dreams,
+    healthDays: days.filter((d) => inPeriod(d.date) && isLoggedHealthDay(d)).sort((a, b) => a.date.localeCompare(b.date)),
+  };
 }
 
 /** How many saved Talk summaries these entries hold. */
