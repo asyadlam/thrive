@@ -33,11 +33,16 @@ export function appendDictation(existing: string, dictated: string): string {
 
 export type DictationError = 'daily_limit' | 'failed';
 
-/** Sends one recording to our server for transcription. Throws a DictationError code on failure. */
-export async function transcribe(audio: Blob, signal?: AbortSignal): Promise<string> {
+/**
+ * Sends one recording to our server for transcription. Throws a DictationError code on failure.
+ * `raw`: the words exactly as transcribed, without the formatting pass (Ask Thrive sorts from these; text that's
+ * shown to you — journal, Talk, the Quick entry note — keeps the formatting).
+ */
+export async function transcribe(audio: Blob, signal?: AbortSignal, raw = false): Promise<string> {
   const ext = audio.type.includes('mp4') ? 'm4a' : audio.type.includes('ogg') ? 'ogg' : 'webm';
   const form = new FormData();
   form.append('file', audio, `dictation.${ext}`);
+  if (raw) form.append('format', 'raw');
   let res: Response;
   try {
     res = await fetch('/api/transcribe', { method: 'POST', body: form, signal });

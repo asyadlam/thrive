@@ -7,6 +7,7 @@ import { todayKey } from '../lib/journal';
 import { loadSettings } from '../lib/settings';
 import { useDataVersion } from '../lib/dataEvents';
 import { setAssistantDay } from '../lib/assistantContext';
+import { loadFoodSuggestions, matchFoodSuggestions, suggestionPreview, type FoodSuggestion } from '../lib/foodSuggestions';
 import {
   EXERCISE_CHIPS,
   EXERCISE_MAX,
@@ -117,6 +118,76 @@ function IntentionLine({ date, intention }: { date: string; intention: string })
   );
 }
 
+/**
+ * The food name box with type-ahead: from two letters, up to five of her foods that match (any part of the name),
+ * each with a quiet preview of its numbers. Tapping one fills the whole form; typing freely works as always.
+ */
+function FoodNameInput({ id, value, onChange, onPick, foods, autoFocus }: { id: string; value: string; onChange: (v: string) => void; onPick: (f: FoodSuggestion) => void; foods: FoodSuggestion[]; autoFocus?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const matches = open ? matchFoodSuggestions(foods, value) : [];
+  const listId = `${id}-suggestions`;
+  return (
+    <div className="food-suggest">
+      <input
+        id={id}
+        className="input"
+        value={value}
+        maxLength={FOOD_NAME_MAX}
+        placeholder="e.g. Oatmeal with banana"
+        autoFocus={autoFocus}
+        autoComplete="off"
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded={matches.length > 0}
+        aria-controls={listId}
+        onChange={(e) => {
+          onChange(e.target.value);
+          setOpen(true);
+        }}
+        onFocus={() => setOpen(true)}
+        onBlur={() => window.setTimeout(() => setOpen(false), 150)}
+        onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}
+      />
+      {matches.length > 0 && (
+        <ul id={listId} className="food-suggest-list" role="listbox" aria-label="Foods you've had">
+          {matches.map((f) => (
+            <li key={f.name} role="option" aria-selected={false}>
+              <button
+                type="button"
+                className="food-suggest-row"
+                onMouseDown={(e) => e.preventDefault()} // keep the box focused so the tap lands
+                onClick={() => {
+                  onPick(f);
+                  setOpen(false);
+                }}
+              >
+                <span className="food-suggest-name">{f.name}</span>
+                <span className="food-suggest-nums">{suggestionPreview(f)}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** Her foods for the type-ahead (Food memory first, then past days), kept fresh as data changes. */
+function useFoodSuggestions(): FoodSuggestion[] {
+  const version = useDataVersion();
+  const [foods, setFoods] = useState<FoodSuggestion[]>([]);
+  useEffect(() => {
+    let active = true;
+    loadFoodSuggestions()
+      .then((list) => active && setFoods(list))
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [version]);
+  return foods;
+}
+
 type FoodText = { kcal: string; protein: string; sugar: string; added: string };
 
 /** The four number boxes, the same for adding a food and fixing one. */
@@ -148,7 +219,7 @@ const asText = (n: number | null) => (n === null ? '' : String(n));
  * Fixing one food by hand: its name and numbers, prefilled. Save changes that same entry in place; Cancel changes
  * nothing. Typing new numbers into an estimate makes it exact (the "This is an estimate" box can set it either way).
  */
-function EditFood({ date, food, onDone }: { date: string; food: FoodLog; onDone: () => void }) {
+function EditFood({ date, food, onDone, foods }: { date: string; food: FoodLog; onDone: () => void; foods: FoodSuggestion[] }) {
   const [name, setName] = useState(food.name);
   const [nums, setNums] = useState<FoodText>({ kcal: asText(food.calories), protein: asText(food.protein), sugar: asText(food.sugar), added: asText(food.addedSugar) });
   const [estimate, setEstimate] = useState(!!food.estimate);
@@ -177,7 +248,20 @@ function EditFood({ date, food, onDone }: { date: string; food: FoodLog; onDone:
     <form className="food-form food-edit" onSubmit={(e) => void save(e)} noValidate aria-label={`Edit ${food.name || 'this food'}`}>
       <div className="field">
         <label htmlFor={`food-edit-${food.id}`}>Food</label>
-        <input id={`food-edit-${food.id}`} className="input" value={name} maxLength={FOOD_NAME_MAX} autoFocus onChange={(e) => setName(e.target.value)} />
+        <FoodNameInput
+          id={`food-edit-${food.id}`}
+          value={name}
+          onChange={setName}
+          foods={foods}
+          autoFocus
+          onPick={(f) => {
+            setName(f.name);
+            setNums({ kcal: asText(f.calories), protein: asText(f.protein), sugar: asText(f.sugar), added: asText(f.addedSugar) });
+            setEstimate(f.estimate); // exact saved numbers fill as exact; a food only ever estimated stays est.
+            setTouchedEstimate(false);
+            setError(null);
+          }}
+        />
       </div>
       <FoodNumbers
         value={nums}
@@ -231,8 +315,12 @@ function FoodCard({ date, foods }: { date: string; foods: FoodLog[] }) {
   const [sugar, setSugar] = useState('');
   const [added, setAdded] = useState('');
   const [error, setError] = useState<string | null>(null);
+  /** Filled from a food only ever logged as an estimate: saved with its est. mark unless a number is changed. */
+  const [fromEstimate, setFromEstimate] = useState(false);
+  const suggestions = useFoodSuggestions();
 
   function reset() {
+    setFromEstimate(false);
     setName('');
     setKcal('');
     setProtein('');
@@ -249,7 +337,7 @@ function FoodCard({ date, foods }: { date: string; foods: FoodLog[] }) {
     if (!name.trim() && calories === null) return setError('Add a name or the calories.');
     const [p, s, a] = nums;
     if (s !== null && a !== null && a > s) return setError('Added sugar can’t be more than total sugar.');
-    await addFood(date, { name, calories, protein: p, sugar: s, addedSugar: a });
+    await addFood(date, { name, calories, protein: p, sugar: s, addedSugar: a, ...(fromEstimate ? { estimate: true } : {}) });
     reset();
   }
 
@@ -264,7 +352,7 @@ function FoodCard({ date, foods }: { date: string; foods: FoodLog[] }) {
           {shownFoods.map((f) =>
             editing === f.id ? (
               <li key={f.id} className="sprout-food-editing">
-                <EditFood date={date} food={f} onDone={() => setEditing(null)} />
+                <EditFood date={date} food={f} foods={suggestions} onDone={() => setEditing(null)} />
               </li>
             ) : (
             <li key={f.id} className="sprout-food">
@@ -296,34 +384,49 @@ function FoodCard({ date, foods }: { date: string; foods: FoodLog[] }) {
         <form className="food-form" onSubmit={(e) => void add(e)} noValidate>
           <div className="field">
             <label htmlFor="sprout-food-name">Food</label>
-            <input id="sprout-food-name" className="input" value={name} maxLength={FOOD_NAME_MAX} placeholder="e.g. Oatmeal with banana" autoFocus onChange={(e) => setName(e.target.value)} />
+            <FoodNameInput
+              id="sprout-food-name"
+              value={name}
+              onChange={setName}
+              foods={suggestions}
+              autoFocus
+              onPick={(f) => {
+                setName(f.name);
+                setKcal(asText(f.calories));
+                setProtein(asText(f.protein));
+                setSugar(asText(f.sugar));
+                setAdded(asText(f.addedSugar));
+                setFromEstimate(f.estimate);
+                setError(null);
+              }}
+            />
           </div>
           <div className="sprout-food-grid">
             <label className="field">
               <span>Calories</span>
               <span className="about-number">
-                <input className="input" inputMode="numeric" value={kcal} placeholder="—" onChange={(e) => (setKcal(e.target.value), setError(null))} />
+                <input className="input" inputMode="numeric" value={kcal} placeholder="—" onChange={(e) => (setKcal(e.target.value), setError(null), setFromEstimate(false))} />
                 <span className="about-unit" aria-hidden="true">kcal</span>
               </span>
             </label>
             <label className="field">
               <span>Protein</span>
               <span className="about-number">
-                <input className="input" inputMode="decimal" value={protein} placeholder="—" onChange={(e) => (setProtein(e.target.value), setError(null))} />
+                <input className="input" inputMode="decimal" value={protein} placeholder="—" onChange={(e) => (setProtein(e.target.value), setError(null), setFromEstimate(false))} />
                 <span className="about-unit" aria-hidden="true">g</span>
               </span>
             </label>
             <label className="field">
               <span>Total sugar</span>
               <span className="about-number">
-                <input className="input" inputMode="decimal" value={sugar} placeholder="—" onChange={(e) => (setSugar(e.target.value), setError(null))} />
+                <input className="input" inputMode="decimal" value={sugar} placeholder="—" onChange={(e) => (setSugar(e.target.value), setError(null), setFromEstimate(false))} />
                 <span className="about-unit" aria-hidden="true">g</span>
               </span>
             </label>
             <label className="field">
               <span>Added sugar</span>
               <span className="about-number">
-                <input className="input" inputMode="decimal" value={added} placeholder="—" onChange={(e) => (setAdded(e.target.value), setError(null))} />
+                <input className="input" inputMode="decimal" value={added} placeholder="—" onChange={(e) => (setAdded(e.target.value), setError(null), setFromEstimate(false))} />
                 <span className="about-unit" aria-hidden="true">g</span>
               </span>
             </label>

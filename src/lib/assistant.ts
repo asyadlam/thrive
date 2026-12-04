@@ -139,6 +139,8 @@ export type AssistantResult = {
   recent: RecentItem[] | null;
   /** The language they spoke ("en", "es"…), so later toasts (like "Undone") can follow it. */
   lang: string;
+  /** How long the sorting request took (ms), for the timing line in the console. */
+  sortMs: number;
 };
 
 /** Letters and digits only, for "is this already in the note?" checks. */
@@ -188,6 +190,7 @@ export async function askAssistant(
   const quoted = `“${str(latestWords, 120)}${latestWords.length > 120 ? '…' : ''}”`;
   const { context, medications, known, foodNames } = await buildContext(page, day, recent);
   let res: Response;
+  const askedAt = Date.now();
   try {
     res = await fetch('/api/assistant', {
       method: 'POST',
@@ -201,6 +204,7 @@ export async function askAssistant(
     throw new AssistantError(`Couldn’t do: ${quoted}, because I couldn’t connect just now. Nothing was changed, so try again in a moment.`);
   }
   const data = (await res.json().catch(() => null)) as { say?: unknown; actions?: unknown; ask?: unknown; unplaced?: unknown; cannot?: unknown; lang?: unknown; error?: unknown; debug?: unknown } | null;
+  const sortMs = Date.now() - askedAt;
   if (!res.ok || !data) {
     // The real reason goes to this device's console (for debugging); the toast says what couldn't be done.
     console.warn('[Ask Thrive] request failed', { said: latestWords, status: res.status, error: data?.error ?? 'no reply', modelOutput: data?.debug ?? null });
@@ -279,7 +283,7 @@ export async function askAssistant(
     shown = await translateLines(english, lang, signal);
     if (question) question = shown[english.indexOf(question)] ?? question;
   }
-  return { lines: shown, question, held, undo, recent: run.touched.length ? run.touched : null, lang };
+  return { lines: shown, question, held, undo, recent: run.touched.length ? run.touched : null, lang, sortMs };
 }
 
 /** The confirmation lines in another language; the English lines if that doesn't work (they're never lost). */

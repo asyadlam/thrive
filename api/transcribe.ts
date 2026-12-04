@@ -407,8 +407,10 @@ export async function POST(request: Request): Promise<Response> {
   const declaredSize = Number(request.headers.get('content-length') || 0);
   if (declaredSize > MAX_BYTES + 64 * 1024) return fail('too_large', 413);
   let audio: File;
+  let raw = false;
   try {
     const form = await request.formData();
+    raw = form.get('format') === 'raw';
     const file = form.get('file');
     if (!(file instanceof File) || file.size === 0) return fail('bad_audio', 400);
     audio = file;
@@ -449,6 +451,8 @@ export async function POST(request: Request): Promise<Response> {
   try {
     const data = (await res.json()) as { text?: unknown; segments?: unknown };
     const text = typeof data.text === 'string' ? data.text.trim() : '';
+    // Ask Thrive sorts from the words as said: no formatting pass (it would only add waiting).
+    if (raw) return json({ text });
     // The parts of the speech with the silence before each (only used to find long pauses).
     let spoken: Spoken[] | null = null;
     if (Array.isArray(data.segments)) {

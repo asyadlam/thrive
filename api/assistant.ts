@@ -11,7 +11,8 @@
       context: { page: string, today: 'YYYY-MM-DD', day: 'YYYY-MM-DD', days: {...}, medications: [...] } }
   Reply: { say: string, ask: boolean, actions: Action[], unplaced: string[], cannot: string[] }   or   { error: <code> } with a matching HTTP status.
 
-  The SORTING call (turning words into actions) uses OpenAI gpt-5-mini with CHAT_API_KEY (the same Thrive key as
+  The SORTING call (turning words into actions) uses OpenAI with CHAT_API_KEY, model SORT_MODEL (default
+  gpt-4o-mini: no thinking before it answers, so it's quick; set SORT_MODEL=gpt-5-mini to go back), still (the same Thrive key as
   Talk; CHAT_BASE_URL optional, default https://api.openai.com/v1), with a strict structured-output schema. Without
   CHAT_API_KEY it falls back to Groq (openai/gpt-oss-120b, TRANSCRIPTION_API_KEY) exactly as before, so a missing
   variable never breaks it. The small helper calls here (a backup food estimate, translating confirmations) stay on
@@ -36,7 +37,8 @@ const refusedSettings = new Set<string>();
 type Sorter = { name: 'openai' | 'groq'; baseUrl: string; model: string; apiKey: string };
 function sortingProvider(): Sorter {
   const key = (env.CHAT_API_KEY || '').trim();
-  if (key) return { name: 'openai', baseUrl: (env.CHAT_BASE_URL || 'https://api.openai.com/v1').trim().replace(/\/+$/, ''), model: 'gpt-5-mini', apiKey: key };
+  // SORT_MODEL picks the model (default gpt-4o-mini, built for quick structured sorting; gpt-5-mini also works).
+  if (key) return { name: 'openai', baseUrl: (env.CHAT_BASE_URL || 'https://api.openai.com/v1').trim().replace(/\/+$/, ''), model: (env.SORT_MODEL || '').trim() || 'gpt-4o-mini', apiKey: key };
   return { name: 'groq', ...providerConfig() };
 }
 
@@ -443,7 +445,11 @@ export async function POST(request: Request): Promise<Response> {
   // temperature) is dropped and the request sent again, never shown as an error.
   const settings: Record<string, unknown> =
     sorter.name === 'openai'
-      ? { temperature: 0, reasoning_effort: 'low', max_completion_tokens: 8000, response_format: { type: 'json_schema', json_schema: REPLY_SCHEMA } }
+      ? /^(gpt-5|o\d)/i.test(sorter.model)
+        ? // a reasoning model: a little thinking, and room for it on top of the reply
+          { temperature: 0, reasoning_effort: 'low', max_completion_tokens: 8000, response_format: { type: 'json_schema', json_schema: REPLY_SCHEMA } }
+        : // gpt-4o-mini and the like: no reasoning settings at all, it answers straight away
+          { temperature: 0, max_completion_tokens: 4000, response_format: { type: 'json_schema', json_schema: REPLY_SCHEMA } }
       : { temperature: 0, reasoning_effort: 'low', max_completion_tokens: 5000, response_format: { type: 'json_object' }, ...(isGptOss ? { include_reasoning: false } : {}) };
   for (const p of refusedSettings) if (p.startsWith(`${sorter.model}:`)) delete settings[p.slice(sorter.model.length + 1)];
   const ask = (messages: Array<{ role: string; content: string }>) =>
@@ -494,8 +500,11 @@ export async function POST(request: Request): Promise<Response> {
   };
 
   let first: Awaited<ReturnType<typeof attempt>>;
+  const began = Date.now();
   try {
     first = await attempt(chat);
+    // Timing only (no words): how long the sorting model took.
+    console.info(`[assistant] sorted in ${Date.now() - began} ms: provider=${sorter.name} model=${sorter.model} status=${first.status}`);
   } catch {
     console.error(`[assistant] provider unreachable: provider=${sorter.name}`);
     return fail('provider_unreachable', 502);

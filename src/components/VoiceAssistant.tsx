@@ -267,7 +267,9 @@ export default function VoiceAssistant() {
     }, REQUEST_TIMEOUT_MS);
     let words = '';
     try {
-      words = (await transcribe(audio, controller.signal)).trim();
+      const heardAt = Date.now();
+      words = (await transcribe(audio, controller.signal, true)).trim(); // raw words: no formatting pass before sorting
+      const transcribeMs = Date.now() - heardAt;
       if (!words) {
         show([wasInterrupted ? INTERRUPTED_EMPTY_NOTE : 'I didn’t catch any words that time. Tap the mic and try again.']);
         return;
@@ -276,7 +278,10 @@ export default function VoiceAssistant() {
       const fresh = pending.current && Date.now() - pending.current.at < QUESTION_OPEN_MS ? pending.current : null;
       const chat: AssistantMessage[] = [...(fresh?.chat ?? []), { role: 'user', content: words.slice(0, 1000) }];
       const recentItems = Date.now() - recent.current.at < RECENT_MS ? recent.current.items : [];
+      const sortAt = Date.now();
       const result = await askAssistant(page ?? 'Daily Sprout', getAssistantDay() ?? todayKey(), chat, controller.signal, fresh?.held ?? null, recentItems);
+      // Timing for this request, in this device's console only.
+      console.info(`[Ask Thrive] timing: transcription ${transcribeMs} ms · sorting ${Date.now() - sortAt} ms (of which waiting for the AI ${result.sortMs} ms)`);
       if (result.recent) recent.current = { items: result.recent, at: Date.now() };
       lastLang.current = result.lang;
       // This recording's Undo replaces the last one; it stays until a while after the toasts have faded.

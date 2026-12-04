@@ -2179,6 +2179,13 @@ select.input { appearance: auto; }
 .sprout-foods .sprout-food-editing { list-style: none; }
 .food-est-toggle { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 0.92rem; color: var(--ink); min-height: 40px; cursor: pointer; }
 .food-est-toggle input { width: 20px; height: 20px; accent-color: var(--green-700); }
+/* Type-ahead under the food name box */
+.food-suggest { position: relative; }
+.food-suggest-list { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 20; list-style: none; margin: 0; padding: 4px; background: #fff; border: 1px solid var(--sand); border-radius: 14px; box-shadow: var(--card-shadow); }
+.food-suggest-row { width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 9px 12px; background: none; border: 0; border-radius: 10px; font: inherit; color: var(--ink); text-align: left; cursor: pointer; min-height: 44px; }
+.food-suggest-row:hover, .food-suggest-row:focus-visible { background: var(--inset); outline: none; }
+.food-suggest-name { font-weight: 600; overflow-wrap: anywhere; }
+.food-suggest-nums { font-size: 0.82rem; color: var(--ink-soft); }
 .sprout-food-name { font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
 .sprout-food-nutrients { font-size: 0.82rem; color: var(--ink-soft); }
 .sprout-food-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
