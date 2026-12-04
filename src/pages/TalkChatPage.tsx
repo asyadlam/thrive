@@ -9,6 +9,7 @@ import { useBook } from '../lib/book';
 import { loadSettings } from '../lib/settings';
 import { getHealthDay, INTENTION_MAX } from '../lib/health';
 import { setIntention, shiftDay } from '../lib/sprout';
+import { useAppShell } from '../lib/appShell';
 import { todayKey } from '../lib/journal';
 import { MEMORY_MAX, addMemory, listMemories, repeatsExistingNote } from '../lib/memory';
 import {
@@ -87,6 +88,9 @@ export default function TalkChatPage() {
 
   const request = useRef<AbortController | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLOListElement>(null);
+  /** Is the message list scrolled to (nearly) the bottom? Then it stays there when it shrinks or grows. */
+  const atBottom = useRef(true);
 
   // A saved page is read from this device; a blank new page has no entry yet.
   useEffect(() => {
@@ -118,11 +122,38 @@ export default function TalkChatPage() {
 
   useEffect(() => () => request.current?.abort(), []);
 
-  // Keep the newest message in view.
+  // While chatting, the screen is a fixed shell: only the messages scroll, the typing bar never moves.
+  useAppShell(phase === 'chatting');
+
+  // Keep the newest message in view: inside the message list while chatting, the page after the chat ends.
   useEffect(() => {
     const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const list = listRef.current;
+    if (phase === 'chatting' && list) {
+      list.scrollTo({ top: list.scrollHeight, behavior: reduce ? 'auto' : 'smooth' });
+      atBottom.current = true;
+      return;
+    }
     endRef.current?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'end' });
   }, [messages.length, waiting, phase, summary.state]);
+
+  // The list shrinks when the keyboard opens (and grows when it closes): if you were at the newest message, stay there.
+  useEffect(() => {
+    const list = listRef.current;
+    if (phase !== 'chatting' || !list || typeof ResizeObserver === 'undefined') return;
+    const onScroll = () => {
+      atBottom.current = list.scrollHeight - list.scrollTop - list.clientHeight < 48;
+    };
+    const keep = new ResizeObserver(() => {
+      if (atBottom.current) list.scrollTop = list.scrollHeight;
+    });
+    keep.observe(list);
+    list.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      keep.disconnect();
+      list.removeEventListener('scroll', onScroll);
+    };
+  }, [phase]);
 
   const backTo = id ? `${base}/talk/${id}` : `${base}/talk`;
   const backState = (location.state as { from?: string } | null)?.from ? { from: (location.state as { from: string }).from } : null;
@@ -314,7 +345,7 @@ export default function TalkChatPage() {
         <div className="chat">
           <p className="chat-note">This chat isn’t saved.</p>
 
-          <ol className="chat-list" aria-live="polite" aria-label="Conversation">
+          <ol className="chat-list" ref={listRef} aria-live="polite" aria-label="Conversation">
             {messages.map((m, i) => (
               <li key={i} className={`chat-row ${m.role === 'user' ? 'from-me' : 'from-companion'}`}>
                 {m.role === 'assistant' &&
