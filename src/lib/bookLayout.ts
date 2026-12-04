@@ -5,15 +5,17 @@
 
   Order, always the same: cover, contents (with a color key), then only the sections whose content was ticked:
   the Journal (a title page, then journal entries, dreams and nightmares mixed by day like one diary, each on its
-  own page, a soft month banner on the first page of each month), Quick entries (a divider, then several to a page in date order), the health journey
-  summary (a divider and one page of numbers and a curve), then "The End". The whole body is laid out first; the contents pages are then written
+  own page, a small month banner card on the first page of each month), Quick entries (a divider, then a card
+  each, several to a page, in date order), the health journey summary (a divider and one page of number cards and
+  a curve card), then "The End". Every page is a light wash of its section's color with the content on white
+  cards ("Cozy cards"); the viewer and the PDF draw exactly the same items. The whole body is laid out first; the contents pages are then written
   with the real page numbers (counting the cover and the contents pages themselves), repeated until the number
   of contents pages is stable.
 */
-import { jsPDF } from 'jspdf';
+import { GState, jsPDF } from 'jspdf';
 import regularUrl from '../assets/fonts/Nunito_400Regular.ttf?url';
 import boldUrl from '../assets/fonts/Nunito_700Bold.ttf?url';
-import { formatLongDay, talkSummariesOf, type JournalEntry } from './journal';
+import { formatLongDay, formatTalkSummaryDate, talkSummariesOf, type JournalEntry } from './journal';
 import { foodTotals, type HealthDay } from './health';
 import { monthName, type BookPeriod } from './bookData';
 
@@ -21,13 +23,17 @@ import { monthName, type BookPeriod } from './bookData';
 
 export const PAGE_W = 420;
 export const PAGE_H = 595;
-const PANEL = 14; // the white rounded page sits this far inside the cream sheet
-const L = 46;
-const R = PAGE_W - 46;
+/* "Cozy cards": each page is a soft wash of its section's color, with the content on white rounded cards. */
+const CARD_X = 30; // cards span the page between these margins
+const CARD_W = PAGE_W - CARD_X * 2;
+const CARD_TOP = 34; // where the first card on a page starts
+const CARD_PAD = 18; // a card's content starts this far below its top edge
+const CARD_GAP = 12; // between stacked cards
+const L = CARD_X + 16; // text inside a card
+const R = PAGE_W - L;
 const WIDTH = R - L;
-const TOP = 54;
-const BOTTOM = 526;
-const FOOTER_Y = 548;
+const BOTTOM = 524; // the last line of a card ends above this, so the page number sits on the tint below
+const FOOTER_Y = 550;
 
 export const COLORS = {
   cream: '#FAF6EF',
@@ -44,13 +50,14 @@ export const COLORS = {
 
 export type BookItem =
   | { kind: 'text'; x: number; y: number; text: string; size: number; bold?: boolean; color: string }
-  | { kind: 'rect'; x: number; y: number; w: number; h: number; r: number; fill: string }
+  | { kind: 'rect'; x: number; y: number; w: number; h: number; r: number; fill: string; opacity?: number }
   | { kind: 'image'; x: number; y: number; w: number; h: number; src: string }
   | { kind: 'link'; x: number; y: number; w: number; h: number; toPage: number }
   /** A straight line (the health curve and its target line); `dash` is [on, off] in points. */
   | { kind: 'line'; x1: number; y1: number; x2: number; y2: number; color: string; width: number; dash?: [number, number] };
 
-export type BookPage = { items: BookItem[] };
+/** One page: its background (the wash of its section's color) and what's on it. */
+export type BookPage = { items: BookItem[]; bg: string };
 
 export type BookInput = {
   period: BookPeriod;
@@ -135,7 +142,6 @@ const wrapAll = (measure: Measure, text: string, width: number, size: number, bo
 
 /* ------------------------------------------------ the writer ------------------------------------------------ */
 
-const dayLabel = (key: string) => formatLongDay(key);
 const shortDay = (key: string) => {
   const [y, m, d] = key.split('-').map(Number);
   return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
@@ -157,6 +163,16 @@ export const KINDS = {
   health: { label: 'Health journey', tint: '#D9EBE8', accent: '#6E9F99' }, // dusty teal
 } as const;
 export type Kind = keyof typeof KINDS;
+
+/** Each section's page background: a very light wash of its color, atmosphere only, never competing with text. */
+export const WASH: Record<Kind, string> = {
+  journal: '#EEF4ED',
+  quick: '#ECF3FA',
+  talk: '#F8EEF2',
+  dream: '#F1EEF8',
+  nightmare: '#F4ECF2',
+  health: '#EAF4F2',
+};
 
 /**
  * The sections of a book, in this fixed order: the Journal (journal entries, dreams and nightmares, one diary in
@@ -239,42 +255,81 @@ export function caloriePoints(input: BookInput, days: HealthDay[]): { points: { 
   return { points, weekly: true };
 }
 
+/* ------------------------------------------------ cards ------------------------------------------------ */
+
+/**
+ * A white rounded card with a soft shadow, as rect items: three faint, slightly larger ink layers under the white
+ * (so the viewer and the PDF draw the same shadow), then the card itself. Its height can be set later (resizeCard)
+ * when the card is opened before its content is known.
+ */
+const SHADOW = [
+  { d: 3, o: 0.025 },
+  { d: 2, o: 0.035 },
+  { d: 1, o: 0.05 },
+];
+type Rect = Extract<BookItem, { kind: 'rect' }>;
+function cardRects(x: number, y: number, w: number, h: number, r = 16): Rect[] {
+  const out: Rect[] = SHADOW.map(({ d, o }) => ({ kind: 'rect', x: x - d, y: y - d + 1.5, w: w + 2 * d, h: h + 2 * d, r: r + d, fill: COLORS.ink, opacity: o }));
+  out.push({ kind: 'rect', x, y, w, h, r, fill: COLORS.white });
+  return out;
+}
+const resizeCard = (rects: Rect[], h: number) => rects.forEach((rc, i) => (rc.h = h + (i < SHADOW.length ? 2 * SHADOW[i].d : 0)));
+
+/** "Tuesday, November 24" (with the year in an all-time book). */
+function cardDate(key: string, withYear: boolean): string {
+  const [y, m, d] = key.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', ...(withYear ? { year: 'numeric' } : {}) });
+}
+
 function layoutBody(measure: Measure, input: BookInput): { pages: BookPage[]; marks: Mark[] } {
   const pages: BookPage[] = [];
   const marks: Mark[] = [];
-  let page: BookPage = { items: [] };
-  let y = TOP;
-  /** The small line at the top of a page something runs onto ("Nov 3 · continued", "Quick entries"). */
-  let continued = '';
-  /** The kind of the page being written (its band and spine color); null for The End. */
-  let kind: Kind | null = null;
-  const pageKinds: (Kind | null)[] = [];
-  const startPage = () => {
-    page = { items: [] };
+  let page: BookPage = { items: [], bg: WASH.journal };
+  let y = CARD_TOP;
+  /** The card being filled, if any (closed at the foot of a page, and when its content ends). */
+  let open: { rects: Rect[]; top: number } | null = null;
+  /** How a card carries on when its content runs onto the next page (opens a "(continued)" card), if it does. */
+  let carryOn: (() => void) | null = null;
+  const startPage = (k: Kind) => {
+    page = { items: [], bg: WASH[k] };
     pages.push(page);
-    pageKinds.push(kind);
-    y = TOP;
+    y = CARD_TOP;
   };
   const mark = (part: Part, level: Mark['level'], label: string, detail = '', k?: Kind) =>
-    marks.push({ part, level, label, detail, bodyIndex: pages.length - 1, fresh: y <= TOP + 30, kind: k });
+    marks.push({ part, level, label, detail, bodyIndex: pages.length - 1, fresh: y <= CARD_TOP + 30, kind: k });
   const text = (t: string, x: number, size: number, color: string, bold = false) => page.items.push({ kind: 'text', x, y, text: t, size, bold, color });
   const center = (t: string, ty: number, size: number, color: string, bold = false) =>
     page.items.push({ kind: 'text', x: PAGE_W / 2 - measure(t, size, bold) / 2, y: ty, text: t, size, bold, color });
-  /** Room for `h` more points on this page, or a fresh page (with the running line if something continues). */
-  const room = (h: number, onBreak?: () => void) => {
+  /** Opens a card here (its padding included: content starts below its top edge). */
+  const openCard = (x = CARD_X, w = CARD_W) => {
+    const rects = cardRects(x, y, w, 0);
+    page.items.push(...rects);
+    open = { rects, top: y };
+    y += CARD_PAD;
+  };
+  /** Closes the open card just under its last line; the next thing starts a gap below it. */
+  const closeCard = () => {
+    if (!open) return;
+    resizeCard(open.rects, y - open.top + 6);
+    y = open.top + open.rects[open.rects.length - 1].h + CARD_GAP;
+    open = null;
+  };
+  /** The section color of the pages being written (a page that runs on keeps it). */
+  let pageKind: Kind = 'journal';
+  /** Room for `h` more points on this page; otherwise the card closes and carries on on a fresh page. */
+  const room = (h: number) => {
     if (y + h <= BOTTOM) return false;
-    onBreak?.();
-    startPage();
-    if (continued) {
-      text(continued, L, 8.5, COLORS.inkFaint, true);
-      y += 22;
-    }
+    const go = carryOn;
+    const k = pageKind;
+    closeCard();
+    startPage(k);
+    go?.();
     return true;
   };
-  /** Lines of text at the left margin, flowing onto new pages as needed. */
-  const lines = (list: string[], size: number, lh: number, color: string, bold = false, x = L, onBreak?: () => void, onNewPage?: () => void) => {
+  /** Lines of text, flowing onto new pages (in "(continued)" cards) as needed. Nothing is cut or shrunk. */
+  const lines = (list: string[], size: number, lh: number, color: string, bold = false, x = L) => {
     for (const ln of list) {
-      if (room(lh, onBreak)) onNewPage?.();
+      room(lh);
       if (ln) text(ln, x, size, color, bold);
       y += lh;
     }
@@ -286,73 +341,94 @@ function layoutBody(measure: Measure, input: BookInput): { pages: BookPage[]; ma
     page.items.push({ kind: 'text', x: x + 9, y: y + size * 0.47, text: label, size, bold: true, color: COLORS.ink });
     return w;
   };
-  /** A divider page in the tint of what it introduces: a short bar, a big title, and small lines under it. */
-  const divider = (title: string, sub: string, line: string, k: Kind) => {
-    continued = '';
-    kind = k;
-    startPage();
-    page.items.push({ kind: 'rect', x: PAGE_W / 2 - 22, y: 218, w: 44, h: 4, r: 2, fill: KINDS[k].accent });
-    let ty = 238;
-    for (const t of wrapAll(measure, title, WIDTH - 20, 30, true)) {
+  /** A card's heading, and on a carried-on card the quiet "(continued)" after it. */
+  const heading = (t: string, size: number, x = L, cont = false) => {
+    text(t, x, size, COLORS.ink, true);
+    if (cont) page.items.push({ kind: 'text', x: x + measure(t, size, true) + 8, y: y + size * 0.3, text: '(continued)', size: 9, color: COLORS.inkFaint });
+  };
+  /** A centered white card: a short accent bar, a big title, a quiet line or two (dividers and The End). */
+  const centerCard = (title: string, sub: string, line: string, accent: string) => {
+    const titles = wrapAll(measure, title, CARD_W - 80, 30, true);
+    const rows: string[] = [];
+    for (const part of line ? line.split(' · ') : []) {
+      const joined = rows.length ? `${rows.at(-1)} · ${part}` : part;
+      if (rows.length && measure(joined, 11) <= CARD_W - 80) rows[rows.length - 1] = joined;
+      else rows.push(part);
+    }
+    const h = 34 + titles.length * 38 + (sub ? 26 : 0) + rows.length * 16 + 30;
+    const top = Math.round(PAGE_H / 2 - h / 2 - 20);
+    page.items.push(...cardRects(CARD_X + 24, top, CARD_W - 48, h, 20));
+    page.items.push({ kind: 'rect', x: PAGE_W / 2 - 22, y: top + 26, w: 44, h: 4, r: 2, fill: accent });
+    let ty = top + 44;
+    for (const t of titles) {
       center(t, ty, 30, COLORS.ink, true);
       ty += 38;
     }
-    if (sub) center(sub, ty + 4, 14, COLORS.inkSoft, true);
-    // The counts, wrapped only between their parts.
-    let ly = ty + 34;
-    const parts = line.split(' · ');
-    const rows: string[] = [];
-    for (const part of parts) {
-      const joined = rows.length ? `${rows.at(-1)} · ${part}` : part;
-      if (rows.length && measure(joined, 11) <= WIDTH - 20) rows[rows.length - 1] = joined;
-      else rows.push(part);
+    if (sub) {
+      center(sub, ty, 14, COLORS.inkSoft, true);
+      ty += 26;
     }
-    for (const r of line ? rows : []) {
-      center(r, ly, 11, COLORS.ink);
-      ly += 16;
+    for (const r of rows) {
+      center(r, ty + 4, 11, COLORS.inkSoft);
+      ty += 16;
     }
+  };
+  /** A divider page: the section's (or month's) tint, and its name on a white card. */
+  const divider = (title: string, sub: string, line: string, k: Kind) => {
+    carryOn = null;
+    pageKind = k;
+    startPage(k);
+    centerCard(title, sub, line, KINDS[k].accent);
   };
   const monthLabel = (key: string) => {
     const [yy, mm] = key.split('-').map(Number);
     return input.period.shape === 'all' ? `${monthName(yy, mm - 1)} ${yy}` : monthName(yy, mm - 1);
   };
   const periodLine = input.period.shape === 'all' ? 'All time' : input.period.label;
+  const withYear = input.period.shape === 'all';
 
-  /** One entry on its own page(s): date, a chip naming its kind (and mood), title, the words, its talk summaries. */
+  /** One entry on its own page(s): a white card (date, chips, title, the words), then its talk notes as cards. */
   const fullEntry = (entry: JournalEntry, k: Kind, onStart: () => void, banner?: { title: string; line: string; kind: Kind }) => {
-    continued = '';
-    kind = k;
-    startPage();
+    carryOn = null;
+    pageKind = k;
+    startPage(k);
     onStart();
-    // A new month: a soft banner across the top of its first page (instead of a page of its own).
+    // A new month: a small white card across the top of its first page (instead of a page of its own).
     if (banner) {
-      page.items.push({ kind: 'rect', x: L, y, w: WIDTH, h: 60, r: 14, fill: KINDS[banner.kind].tint });
-      page.items.push({ kind: 'rect', x: L + 14, y: y + 14, w: 4, h: 32, r: 2, fill: KINDS[banner.kind].accent });
-      page.items.push({ kind: 'text', x: L + 28, y: y + 12, text: banner.title, size: 19, bold: true, color: COLORS.ink });
-      page.items.push({ kind: 'text', x: L + 28, y: y + 37, text: banner.line, size: 9.5, color: COLORS.ink });
-      y += 60 + 24;
+      page.items.push(...cardRects(CARD_X, y, CARD_W, 62));
+      page.items.push({ kind: 'rect', x: L, y: y + 15, w: 4, h: 32, r: 2, fill: KINDS[banner.kind].accent });
+      page.items.push({ kind: 'text', x: L + 14, y: y + 13, text: banner.title, size: 19, bold: true, color: COLORS.ink });
+      page.items.push({ kind: 'text', x: L + 14, y: y + 38, text: banner.line, size: 9.5, color: COLORS.inkSoft });
+      y += 62 + CARD_GAP;
     }
-    continued = `${shortDay(entry.date)} · continued`;
-    text(dayLabel(entry.date), L, 9.5, COLORS.inkSoft, true);
-    y += 20;
+    // The entry's card.
+    const date = cardDate(entry.date, withYear);
+    openCard();
+    heading(date, 14);
+    y += 24;
+    carryOn = () => {
+      openCard();
+      heading(date, 14, L, true);
+      y += 26;
+    };
     {
       let x = L + chip(KINDS[k].label, L, KINDS[k].tint) + 6;
       if (entry.type === 'quick' && entry.mood) x += chip(entry.mood, x, COLORS.sand);
-      y += 31;
+      y += 30;
     }
     if (entry.type === 'talk' && entry.title) {
-      lines(wrapAll(measure, entry.title, WIDTH, 17, true), 17, 22, COLORS.ink, true);
+      lines(wrapAll(measure, entry.title, WIDTH, 16, true), 16, 21, COLORS.ink, true);
       y += 6;
     }
     // The entry, exactly as written.
-    const body = (heading: string | null, content: string[]) => {
-      if (heading) {
+    const body = (label: string | null, content: string[]) => {
+      if (label) {
         room(34);
-        text(heading, L, 8.5, COLORS.inkSoft, true);
+        text(label, L, 8.5, COLORS.inkSoft, true);
         y += 15;
       }
       lines(content, 11, 16.5, COLORS.ink);
-      y += 10;
+      y += 8;
     };
     if (entry.type === 'quick') {
       if (entry.positives.length) {
@@ -365,53 +441,47 @@ function layoutBody(measure: Measure, input: BookInput): { pages: BookPage[]; ma
           text('•', L, 11, COLORS.inkSoft, true);
           lines(wrapped, 11, 16.5, COLORS.ink, false, L + 14);
         }
-        y += 10;
+        y += 8;
       }
       if (entry.note) body('Short note', wrapAll(measure, entry.note, WIDTH, 11));
       if (entry.intention) body("Tomorrow's intention", wrapAll(measure, entry.intention, WIDTH, 11));
     } else if (entry.body) {
       body(null, wrapAll(measure, entry.body, WIDTH, 11));
     }
-    // "From your talk": each saved summary in a soft blush box, newest first as on the entry.
+    carryOn = null;
+    closeCard();
+
+    // "From your talk": each saved summary its own smaller card under the entry, newest first as on the entry.
     const summaries = entry.type === 'talk' ? [...talkSummariesOf(entry)].reverse() : [];
-    if (summaries.length) {
-      room(70);
-      y += 4;
-      page.items.push({ kind: 'rect', x: L, y: y + 2, w: 8, h: 8, r: 4, fill: KINDS.talk.accent });
-      text('From your talk', L + 14, 10, COLORS.ink, true);
-      y += 18;
-      for (const s of summaries) {
-        const pad = 11;
-        const inner = WIDTH - pad * 2;
-        const dateLine = formatLongDay(toLocalDay(s.createdAt));
-        const content = wrapAll(measure, s.text, inner, 10.5);
-        room(pad * 2 + 14 + 15.5 * Math.min(2, content.length));
-        let box: Extract<BookItem, { kind: 'rect' }> = { kind: 'rect', x: L, y, w: WIDTH, h: 0, r: 12, fill: KINDS.talk.tint };
-        page.items.push(box);
-        const closeBox = () => {
-          box.h = y - box.y + pad - 4;
-        };
-        // A summary running onto the next page continues in a new box there (drawn before its text).
-        const openBox = () => {
-          box = { kind: 'rect', x: L, y: y - pad + 2, w: WIDTH, h: 0, r: 12, fill: KINDS.talk.tint };
-          page.items.push(box);
-        };
-        y += pad;
-        text(dateLine, L + pad, 8.5, COLORS.inkSoft, true);
-        y += 15;
-        lines(content, 10.5, 15.5, COLORS.ink, false, L + pad, closeBox, () => {
-          y += pad - 2;
-          openBox();
-        });
-        closeBox();
-        y += pad + 8;
+    const nx = CARD_X + 18;
+    const nw = CARD_W - 18;
+    const inner = nw - 32;
+    for (const s of summaries) {
+      const content = wrapAll(measure, s.text, inner, 10.5);
+      if (y + CARD_PAD + 44 + 15.5 * Math.min(2, content.length) > BOTTOM) {
+        carryOn = null;
+        startPage(k);
       }
+      const dateLine = formatTalkSummaryDate(s.createdAt);
+      openCard(nx, nw);
+      chip(KINDS.talk.label, nx + 16, KINDS.talk.tint, 9);
+      page.items.push({ kind: 'text', x: nx + 16 + measure(KINDS.talk.label, 9, true) + 26, y: y + 4.5, text: dateLine, size: 8.5, color: COLORS.inkSoft });
+      y += 28;
+      carryOn = () => {
+        openCard(nx, nw);
+        chip(KINDS.talk.label, nx + 16, KINDS.talk.tint, 9);
+        page.items.push({ kind: 'text', x: nx + 16 + measure(KINDS.talk.label, 9, true) + 26, y: y + 4.5, text: '(continued)', size: 9, color: COLORS.inkFaint });
+        y += 28;
+      };
+      lines(content, 10.5, 15.5, COLORS.ink, false, nx + 16);
+      carryOn = null;
+      closeCard();
     }
   };
 
   /* ---------- The Journal: journal entries, dreams and nightmares, one diary in date order ---------- */
   // Mixed by day, then by when each was written; each starts a page of its own and keeps its own colors and
-  // label. A divider page opens each month, in the tint of what the month mostly holds.
+  // label. Each month opens with a small banner card, in the tint of what the month mostly holds.
   type Item = { entry: JournalEntry; kind: Kind };
   const flow: Item[] = [
     ...input.journal.map((entry) => ({ entry, kind: 'journal' as Kind })),
@@ -472,38 +542,47 @@ function layoutBody(measure: Measure, input: BookInput): { pages: BookPage[]; ma
     }
   }
 
-  /* ---------- Quick entries: their own section after the Journal, several to a page, in date order ---------- */
+  /* ---------- Quick entries: their own section after the Journal, a card each, several to a page ---------- */
   const quicks = input.quick.filter((e): e is Extract<JournalEntry, { type: 'quick' }> => e.type === 'quick');
   if (quicks.length) {
     divider(QUICK_TITLE, periodLine, plural(quicks.length, 'quick entry', 'quick entries'), 'quick');
     mark('quick', 0, QUICK_TITLE, plural(quicks.length, 'entry', 'entries'), 'quick');
-    kind = 'quick';
-    continued = 'Quick entries · continued';
-    startPage();
+    startPage('quick');
     let month = '';
     for (const e of quicks) {
-      // In a year or all-time book, a small month heading (kept with at least the first entry under it).
+      // In a year or all-time book, a small month heading on the tint (kept with at least the first card under it).
       if (input.period.shape !== 'month' && monthKey(e.date) !== month) {
         month = monthKey(e.date);
-        room(90);
+        carryOn = null;
+        room(120);
         mark('quick', 1, monthLabel(month), plural(quicks.filter((q) => monthKey(q.date) === month).length, 'entry', 'entries'));
-        text(monthLabel(month), L, 12.5, COLORS.ink, true);
+        text(monthLabel(month), L - 8, 13, COLORS.ink, true);
         y += 26;
       }
       const note = e.note ? wrapAll(measure, e.note, WIDTH, 10.5) : [];
       const positives = e.positives.map((p) => wrapAll(measure, p, WIDTH - 13, 10.5));
       const intention = e.intention ? wrapAll(measure, e.intention, WIDTH, 10.5) : [];
-      const height = 26 + note.length * 15.5 + positives.flat().length * 15.5 + (positives.length ? 4 : 0) + (intention.length ? 14 + intention.length * 15.5 : 0) + 22;
-      if (height <= BOTTOM - TOP - 22) room(height); // kept whole on one page when it fits on one
-      else room(60);
+      const height =
+        CARD_PAD + 22 + 28 + note.length * 15.5 + positives.flat().length * 15.5 + (positives.length ? 4 : 0) + (intention.length ? 14 + intention.length * 15.5 : 0) + 6;
+      // Kept whole on one page when it fits on one; a very long one carries on in a "(continued)" card.
+      carryOn = null;
+      if (height <= BOTTOM - CARD_TOP) room(height);
+      else room(120);
       mark('quick', 2, `${shortDay(e.date)} · Quick entry${e.mood ? ` · ${e.mood}` : ''}`, '', 'quick');
-      text(dayLabel(e.date), L, 9.5, COLORS.inkSoft, true);
-      // "Quick entry · Calm" on the right: the kind in words, and the mood.
-      const tag = `Quick entry${e.mood ? ` · ${e.mood}` : ''}`;
-      const w = measure(tag, 9, true) + 16;
-      page.items.push({ kind: 'rect', x: R - w, y: y - 3.5, w, h: 17, r: 8.5, fill: KINDS.quick.tint });
-      page.items.push({ kind: 'text', x: R - w + 8, y: y + 0.5, text: tag, size: 9, bold: true, color: COLORS.ink });
-      y += 24;
+      const date = cardDate(e.date, withYear);
+      openCard();
+      heading(date, 13);
+      y += 22;
+      carryOn = () => {
+        openCard();
+        heading(date, 13, L, true);
+        y += 24;
+      };
+      {
+        const x = L + chip('Quick entry', L, KINDS.quick.tint, 9) + 6;
+        if (e.mood) chip(e.mood, x, COLORS.sand, 9);
+        y += 28;
+      }
       lines(note, 10.5, 15.5, COLORS.ink);
       if (positives.length) {
         for (const p of positives) {
@@ -519,28 +598,26 @@ function layoutBody(measure: Measure, input: BookInput): { pages: BookPage[]; ma
         y += 14;
         lines(intention, 10.5, 15.5, COLORS.ink);
       }
-      y += 8;
-      page.items.push({ kind: 'rect', x: L, y, w: WIDTH, h: 0.8, r: 0, fill: COLORS.sand });
-      y += 14;
+      carryOn = null;
+      closeCard();
     }
   }
 
-  /* ---------- My health journey: a chapter page, then one page of numbers and a curve ---------- */
+  /* ---------- My health journey: a chapter page, then one page of number cards and a curve card ---------- */
   if (input.health && input.health.days.length) {
     const { days, calorieTarget } = input.health;
     const st = healthStats(days);
     divider(HEALTH_TITLE, periodLine, `${plural(st.days, 'day')} logged`, 'health');
     mark('health', 0, HEALTH_TITLE, '', 'health');
-    continued = '';
-    startPage();
-    chip(KINDS.health.label, L, KINDS.health.tint);
-    y += 30;
-    text(HEALTH_TITLE, L, 17, COLORS.ink, true);
+    pageKind = 'health';
+    startPage('health');
+    y = 38;
+    text(HEALTH_TITLE, L - 8, 17, COLORS.ink, true);
     y += 24;
-    text(`${periodLine} · over ${plural(st.days, 'day')} logged`, L, 9.5, COLORS.inkSoft, true);
+    text(`${periodLine} · over ${plural(st.days, 'day')} logged`, L - 8, 9.5, COLORS.inkSoft, true);
     y += 24;
 
-    // The numbers: two tiles a row, each worked out only from the days that have it.
+    // The numbers: two small cards a row, each worked out only from the days that have it.
     const over = (n: number) => `over ${plural(n, 'day')} logged`;
     const tiles: { label: string; value: string; sub: string }[] = [
       { label: 'Days logged', value: fmt(st.days), sub: input.period.shape === 'all' ? 'so far' : `in ${input.period.label}` },
@@ -556,35 +633,36 @@ function layoutBody(measure: Measure, input: BookInput): { pages: BookPage[]; ma
       { label: 'Dance days', value: fmt(st.dance), sub: '' },
       { label: 'Stretch days', value: fmt(st.stretch), sub: '' },
     ];
-    const gap = 7;
-    const tw = (WIDTH - gap) / 2;
+    const gap = 10;
+    const tw = (CARD_W - gap) / 2;
     const th = 46;
     tiles.forEach((t, i) => {
-      const x = L + (i % 2) * (tw + gap);
+      const x = CARD_X + (i % 2) * (tw + gap);
       const ty = y + Math.floor(i / 2) * (th + gap);
-      page.items.push({ kind: 'rect', x, y: ty, w: tw, h: th, r: 12, fill: KINDS.health.tint });
-      page.items.push({ kind: 'text', x: x + 11, y: ty + 8, text: t.label, size: 8.5, bold: true, color: COLORS.inkSoft });
+      page.items.push(...cardRects(x, ty, tw, th, 12));
+      page.items.push({ kind: 'text', x: x + 12, y: ty + 8, text: t.label, size: 8.5, bold: true, color: COLORS.inkSoft });
       const small = t.value === 'Not logged';
-      page.items.push({ kind: 'text', x: x + 11, y: ty + (small ? 20 : 18), text: t.value, size: small ? 11 : 15, bold: true, color: small ? COLORS.inkSoft : COLORS.ink });
+      page.items.push({ kind: 'text', x: x + 12, y: ty + (small ? 20 : 18), text: t.value, size: small ? 11 : 15, bold: true, color: small ? COLORS.inkSoft : COLORS.ink });
       if (t.sub) {
         let sub = t.sub;
-        while (measure(sub, 7.5) > tw - 22 && sub.length > 4) sub = `${sub.slice(0, -2).trimEnd()}…`;
-        page.items.push({ kind: 'text', x: x + 11, y: ty + 34, text: sub, size: 7.5, color: COLORS.inkSoft });
+        while (measure(sub, 7.5) > tw - 24 && sub.length > 4) sub = `${sub.slice(0, -2).trimEnd()}…`;
+        page.items.push({ kind: 'text', x: x + 12, y: ty + 34, text: sub, size: 7.5, color: COLORS.inkSoft });
       }
     });
-    y += Math.ceil(tiles.length / 2) * (th + gap) + 14;
+    y += Math.ceil(tiles.length / 2) * (th + gap) + 4;
 
-    // The calories curve: a sage line, a dashed line at the target, gaps where nothing was logged.
+    // The calories curve, in one wide card: a sage line, a dashed line at the target, gaps where nothing was logged.
     const { points, weekly } = caloriePoints(input, days);
+    openCard();
     text(weekly ? 'Calories, weekly averages' : 'Calories each day', L, 10, COLORS.ink, true);
     y += 18;
     const values = points.map((p) => p.value).filter((v): v is number => v !== null);
     if (!values.length) {
       text('No calories logged in this period.', L, 10, COLORS.inkSoft);
-      y += 20;
+      y += 16;
     } else {
       const top = y + 4;
-      const ch = 104;
+      const ch = 100;
       const left = L + 34;
       const right = R - 4;
       const step = 500;
@@ -621,9 +699,8 @@ function layoutBody(measure: Measure, input: BookInput): { pages: BookPage[]; ma
         for (let k = 0; k < count; k++) {
           const i = count === 1 ? 0 : Math.round((k / (count - 1)) * (points.length - 1));
           const [py, pm, pd] = points[i].key.split('-').map(Number);
-          const label = input.period.shape === 'all'
-            ? new Date(py, pm - 1, pd).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
-            : shortDay(points[i].key);
+          const label =
+            input.period.shape === 'all' ? new Date(py, pm - 1, pd).toLocaleDateString('en-US', { month: 'short', year: 'numeric' }) : shortDay(points[i].key);
           ticks.push({ i, label });
         }
       }
@@ -641,33 +718,15 @@ function layoutBody(measure: Measure, input: BookInput): { pages: BookPage[]; ma
         y += 13;
       }
     }
+    closeCard();
   }
 
-  // The End.
-  continued = '';
-  kind = null;
-  startPage();
+  // The End: one white card on the sage tint, the cover's twin.
+  carryOn = null;
+  startPage('journal');
   mark('end', 0, '', '');
-  center('The End', 250, 30, COLORS.ink, true);
-  page.items.push({ kind: 'rect', x: PAGE_W / 2 - 22, y: 296, w: 44, h: 4, r: 2, fill: COLORS.green500 });
-  center(input.period.shape === 'all' ? 'Everything you wrote in Thrive, so far.' : `Your ${input.period.label} in Thrive.`, 316, 11, COLORS.inkSoft);
-  // Each page's accents, drawn first so everything sits on top: a band across the top, a strip down the spine side.
-  pages.forEach((p, i) => {
-    const k = pageKinds[i];
-    if (!k) return;
-    p.items.unshift(
-      { kind: 'rect', x: L, y: 30, w: WIDTH, h: 5, r: 2.5, fill: KINDS[k].accent },
-      { kind: 'rect', x: PANEL + 9, y: TOP, w: 3.5, h: BOTTOM - TOP, r: 1.75, fill: KINDS[k].accent },
-    );
-  });
+  centerCard('The End', '', input.period.shape === 'all' ? 'Everything you wrote in Thrive, so far.' : `Your ${input.period.label} in Thrive.`, KINDS.journal.accent);
   return { pages, marks };
-}
-
-/** "2026-11-02T21:41:00Z" → that moment's day on this device ("2026-11-02"). */
-function toLocalDay(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 /* ------------------------------------------------ contents ------------------------------------------------ */
@@ -708,39 +767,47 @@ function contentsRows(input: BookInput, marks: Mark[], firstBody: number): Row[]
 
 /** "What the colors mean": one line per kind with its dot, in two columns. */
 const LEGEND: Kind[] = ['journal', 'quick', 'talk', 'dream', 'nightmare', 'health'];
-const LEGEND_H = 92;
+const LEGEND_H = 96;
 
+/** Contents on the sage tint: a white card per section (its rows inside), then the color key in its own card. */
 function layoutContents(measure: Measure, rows: Row[]): BookPage[] {
   const pages: BookPage[] = [];
-  let page: BookPage = { items: [] };
-  let y = TOP;
+  let page: BookPage = { items: [], bg: WASH.journal };
+  let y = CARD_TOP;
+  let open: { rects: Rect[]; top: number } | null = null;
   const start = (first: boolean) => {
-    page = { items: [] };
+    page = { items: [], bg: WASH.journal };
     pages.push(page);
-    y = TOP;
+    y = CARD_TOP + 4;
     const title = first ? 'Contents' : 'Contents, continued';
-    page.items.push({ kind: 'text', x: L, y, text: title, size: first ? 22 : 12, bold: true, color: COLORS.ink });
-    y += first ? 42 : 28;
-    if (!first) return;
-    // The color key, in a quiet box under the title.
-    page.items.push({ kind: 'rect', x: L, y, w: WIDTH, h: LEGEND_H - 14, r: 12, fill: COLORS.cream });
-    page.items.push({ kind: 'text', x: L + 12, y: y + 10, text: 'What the colors mean', size: 9, bold: true, color: COLORS.inkSoft });
-    LEGEND.forEach((k, i) => {
-      const x = L + 12 + (i % 2) * (WIDTH / 2);
-      const ly = y + 30 + Math.floor(i / 2) * 15;
-      page.items.push({ kind: 'rect', x, y: ly + 1, w: 8, h: 8, r: 4, fill: KINDS[k].accent });
-      page.items.push({ kind: 'text', x: x + 14, y: ly, text: KINDS[k].label, size: 9.5, color: COLORS.ink });
-    });
-    y += LEGEND_H;
+    page.items.push({ kind: 'text', x: L - 8, y, text: title, size: first ? 22 : 12, bold: true, color: COLORS.ink });
+    y += first ? 40 : 26;
+  };
+  const openCard = () => {
+    const rects = cardRects(CARD_X, y, CARD_W, 0);
+    page.items.push(...rects);
+    open = { rects, top: y };
+    y += 8;
+  };
+  const closeCard = () => {
+    if (!open) return;
+    resizeCard(open.rects, y - open.top + 8);
+    y = open.top + open.rects[open.rects.length - 1].h + CARD_GAP;
+    open = null;
   };
   start(true);
   rows.forEach((row, i) => {
-    const h = row.heading ? 32 : 26;
-    // A heading never sits alone at the foot of a page.
+    const h = row.heading ? 34 : 26;
+    // A section heading never sits alone at the foot of a page.
     const keep = row.heading && rows[i + 1] && !rows[i + 1].heading ? 26 : 0;
-    if (y + h + keep > BOTTOM) start(false);
-    const size = row.heading ? 12 : 11;
-    const ty = y + (row.heading ? 8 : 5);
+    if (row.heading) closeCard();
+    if (y + 8 + h + keep + 8 > BOTTOM) {
+      closeCard();
+      start(false);
+    }
+    if (!open) openCard();
+    const size = row.heading ? 12.5 : 11;
+    const ty = y + (row.heading ? 9 : 5);
     const dot = row.kind ? 14 : 0;
     if (row.kind) page.items.push({ kind: 'rect', x: L, y: ty + size / 2 - 3.5, w: 7, h: 7, r: 3.5, fill: KINDS[row.kind].accent });
     const pagesW = row.pages ? measure(row.pages, 10.5, true) : 0;
@@ -749,22 +816,35 @@ function layoutContents(measure: Measure, rows: Row[]): BookPage[] {
     let label = row.label;
     while (measure(label, size, row.heading) > WIDTH - dot - pagesW - detailW - 18 && label.length > 4) label = `${label.slice(0, -2).trimEnd()}…`;
     page.items.push({ kind: 'text', x: L + dot, y: ty, text: label, size, bold: row.heading, color: COLORS.ink });
-    if (row.detail) page.items.push({ kind: 'text', x: L + dot + measure(label, size, row.heading) + 10, y: ty + 1.5, text: row.detail, size: 9.5, color: COLORS.inkSoft });
-    if (row.pages) page.items.push({ kind: 'text', x: R - pagesW, y: ty + (row.heading ? 1 : 0), text: row.pages, size: 10.5, bold: true, color: COLORS.green700 });
-    if (!row.heading) page.items.push({ kind: 'rect', x: L, y: y + h - 2, w: WIDTH, h: 0.8, r: 0, fill: COLORS.sand });
-    page.items.push({ kind: 'link', x: L - 6, y: y + (row.heading ? 4 : 0), w: WIDTH + 12, h: row.heading ? h - 4 : h, toPage: row.toPage });
+    if (row.detail) page.items.push({ kind: 'text', x: L + dot + measure(label, size, row.heading) + 10, y: ty + 2, text: row.detail, size: 9.5, color: COLORS.inkSoft });
+    if (row.pages) page.items.push({ kind: 'text', x: R - pagesW, y: ty + (row.heading ? 1.5 : 0), text: row.pages, size: 10.5, bold: true, color: COLORS.green700 });
+    // A thin rule above each row under the heading.
+    if (!row.heading) page.items.push({ kind: 'rect', x: L, y, w: WIDTH, h: 0.8, r: 0, fill: COLORS.sand });
+    page.items.push({ kind: 'link', x: CARD_X, y, w: CARD_W, h, toPage: row.toPage });
     y += h;
+  });
+  closeCard();
+  // The color key, in its own card under the sections.
+  if (y + LEGEND_H > BOTTOM) start(false);
+  page.items.push(...cardRects(CARD_X, y, CARD_W, LEGEND_H));
+  page.items.push({ kind: 'text', x: L, y: y + 16, text: 'What the colors mean', size: 9.5, bold: true, color: COLORS.inkSoft });
+  LEGEND.forEach((k, i) => {
+    const x = L + (i % 2) * (WIDTH / 2);
+    const ly = y + 38 + Math.floor(i / 2) * 16;
+    page.items.push({ kind: 'rect', x, y: ly + 1, w: 8, h: 8, r: 4, fill: KINDS[k].accent });
+    page.items.push({ kind: 'text', x: x + 14, y: ly, text: KINDS[k].label, size: 9.5, color: COLORS.ink });
   });
   return pages;
 }
 
 /* ------------------------------------------------ the cover ------------------------------------------------ */
 
+/** The cover on the sage tint: the title, name, pet, dates and counts inside one large white card. */
 function layoutCover(measure: Measure, input: BookInput, total: number): BookPage {
-  const items: BookItem[] = [];
+  const items: BookItem[] = [...cardRects(CARD_X, 40, CARD_W, 488, 22)];
   const center = (t: string, y: number, size: number, color: string, bold = false) => items.push({ kind: 'text', x: PAGE_W / 2 - measure(t, size, bold) / 2, y, text: t, size, bold, color });
   let y = 92;
-  items.push({ kind: 'rect', x: PAGE_W / 2 - 22, y, w: 44, h: 4, r: 2, fill: COLORS.green500 });
+  items.push({ kind: 'rect', x: PAGE_W / 2 - 22, y, w: 44, h: 4, r: 2, fill: KINDS.journal.accent });
   y += 26;
   for (const line of wrapAll(measure, input.period.title, WIDTH - 20, 28, true)) {
     center(line, y, 28, COLORS.ink, true);
@@ -791,7 +871,7 @@ function layoutCover(measure: Measure, input: BookInput, total: number): BookPag
   let cy = Math.max(y, 430);
   center(range, cy, 10.5, COLORS.ink);
   cy += 20;
-  // What's inside, only what was ticked: "12 journal entries · 30 quick entries · 4 dreams · 64 pages".
+  // What's inside, only what was ticked: "4 journal entries · 1 dream · 1 quick entry · 10 pages".
   const nightmares = input.dreams.filter((d) => dreamKind(d) === 'Nightmare').length;
   const dreamCount = input.dreams.length - nightmares;
   const parts = [
@@ -813,7 +893,7 @@ function layoutCover(measure: Measure, input: BookInput, total: number): BookPag
     center(line, cy, 10.5, COLORS.inkSoft);
     cy += 16;
   }
-  return { items };
+  return { items, bg: WASH.journal };
 }
 
 /* ------------------------------------------------ the whole book ------------------------------------------------ */
@@ -870,15 +950,16 @@ export async function bookPdf(book: LaidOutBook): Promise<Blob> {
   for (const p of book.pages) for (const it of p.items) if (it.kind === 'image' && !images.has(it.src)) images.set(it.src, await imageData(it.src));
   book.pages.forEach((p, i) => {
     if (i > 0) doc.addPage([PAGE_W, PAGE_H], 'portrait');
-    doc.setFillColor(COLORS.cream);
+    doc.setFillColor(p.bg);
     doc.rect(0, 0, PAGE_W, PAGE_H, 'F');
-    doc.setFillColor(COLORS.white);
-    doc.roundedRect(PANEL, PANEL, PAGE_W - PANEL * 2, PAGE_H - PANEL * 2, 22, 22, 'F');
     for (const it of p.items) {
       if (it.kind === 'rect') {
         doc.setFillColor(it.fill);
-        if (it.r > 0) doc.roundedRect(it.x, it.y, it.w, it.h, it.r, it.r, 'F');
+        if (it.opacity !== undefined) doc.setGState(new GState({ opacity: it.opacity }));
+        const r = Math.min(it.r, it.w / 2, it.h / 2);
+        if (r > 0) doc.roundedRect(it.x, it.y, it.w, it.h, r, r, 'F');
         else doc.rect(it.x, it.y, it.w, it.h, 'F');
+        if (it.opacity !== undefined) doc.setGState(new GState({ opacity: 1 }));
       } else if (it.kind === 'text') {
         doc.setFont('Nunito', it.bold ? 'bold' : 'normal');
         doc.setFontSize(it.size);

@@ -165,11 +165,10 @@ export default function MakeBookCard() {
 
 function Page({ page, onJump }: { page: BookPage; onJump: (to: number) => void }) {
   return (
-    <div className="book-sheet" style={{ width: PAGE_W, height: PAGE_H }}>
-      <div className="book-paper" />
+    <div className="book-sheet" style={{ width: PAGE_W, height: PAGE_H, background: page.bg }}>
       {page.items.map((it, i) => {
         if (it.kind === 'rect')
-          return <span key={i} className="book-rect" style={{ left: it.x, top: it.y, width: it.w, height: Math.max(it.h, 0.8), borderRadius: it.r, background: it.fill }} />;
+          return <span key={i} className="book-rect" style={{ left: it.x, top: it.y, width: it.w, height: Math.max(it.h, 0.8), borderRadius: it.r, background: it.fill, opacity: it.opacity }} />;
         if (it.kind === 'text')
           return (
             <span key={i} className="book-text" style={{ left: it.x, top: it.y, fontSize: it.size, fontWeight: it.bold ? 700 : 400, color: it.color }}>

@@ -2353,7 +2353,6 @@ select.input { appearance: auto; }
 .book-scale { position: absolute; left: 0; top: 0; width: 420px; height: 595px; transform-origin: 0 0; }
 .book-layer { position: absolute; inset: 0; }
 .book-sheet { position: relative; background: var(--cream); font-family: 'Nunito', system-ui, sans-serif; }
-.book-paper { position: absolute; left: 14px; top: 14px; right: 14px; bottom: 14px; background: #fff; border-radius: 22px; }
 .book-rect, .book-text, .book-image, .book-link, .book-lines { position: absolute; }
 .book-lines { left: 0; top: 0; pointer-events: none; overflow: visible; }
 .book-text { white-space: pre; line-height: 1; }
