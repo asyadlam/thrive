@@ -2181,7 +2181,12 @@ select.input { appearance: auto; }
 .food-est-toggle input { width: 20px; height: 20px; accent-color: var(--green-700); }
 /* Type-ahead under the food name box */
 .food-suggest { position: relative; }
-.food-suggest-list { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 20; list-style: none; margin: 0; padding: 4px; background: #fff; border: 1px solid var(--sand); border-radius: 14px; box-shadow: var(--card-shadow); }
+.food-suggest-list { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 20; margin: 0; padding: 4px; background: #fff; border: 1px solid var(--sand); border-radius: 14px; box-shadow: var(--card-shadow); }
+.food-suggest-list ul { list-style: none; margin: 0; padding: 0; }
+.food-suggest-list li:first-child .food-suggest-row { padding-right: 44px; } /* room for the × */
+.food-suggest-close { position: absolute; top: 4px; right: 4px; z-index: 1; width: 40px; height: 40px; border: 0; border-radius: 999px; background: none; color: var(--ink-soft); font-size: 1.4rem; line-height: 1; cursor: pointer; }
+.food-suggest-close:hover, .food-suggest-close:focus-visible { background: var(--inset); outline: none; }
+.food-suggest-row.food-suggest-none { border-top: 1px solid var(--sand); border-radius: 0 0 10px 10px; margin-top: 2px; color: var(--ink-soft); font-size: 0.88rem; font-weight: 500; min-height: 40px; justify-content: center; }
 .food-suggest-row { width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 9px 12px; background: none; border: 0; border-radius: 10px; font: inherit; color: var(--ink); text-align: left; cursor: pointer; min-height: 44px; }
 .food-suggest-row:hover, .food-suggest-row:focus-visible { background: var(--inset); outline: none; }
 .food-suggest-name { font-weight: 600; overflow-wrap: anywhere; }

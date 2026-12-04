@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import PageShell from '../components/PageShell';
 import QuickEntryPanel from '../components/QuickEntryPanel';
@@ -124,11 +124,59 @@ function IntentionLine({ date, intention }: { date: string; intention: string })
  */
 function FoodNameInput({ id, value, onChange, onPick, foods, autoFocus }: { id: string; value: string; onChange: (v: string) => void; onPick: (f: FoodSuggestion) => void; foods: FoodSuggestion[]; autoFocus?: boolean }) {
   const [open, setOpen] = useState(false);
-  const matches = open ? matchFoodSuggestions(foods, value) : [];
+  /** The name text the list was dismissed for: it stays closed until the name itself changes. */
+  const [dismissedFor, setDismissedFor] = useState<string | null>(null);
+  const wrap = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const shown = open && value !== dismissedFor;
+  const matches = shown ? matchFoodSuggestions(foods, value) : [];
   const listId = `${id}-suggestions`;
+  const latest = useRef(value);
+  latest.current = value;
+
+  /** Closes the list for the text in the box now. What she typed is never touched. */
+  const dismiss = useCallback(() => {
+    setOpen(false);
+    setDismissedFor(latest.current);
+  }, []);
+
+  // While the list is showing: a tap anywhere outside it, scrolling the form, or the keyboard closing dismisses it.
+  const visible = matches.length > 0;
+  useEffect(() => {
+    if (!visible) return;
+    const startY = window.scrollY;
+    const startH = window.visualViewport?.height ?? window.innerHeight;
+    const onDown = (e: PointerEvent) => {
+      if (!wrap.current?.contains(e.target as Node)) dismiss();
+    };
+    const onScroll = () => {
+      if (Math.abs(window.scrollY - startY) > 24) dismiss();
+    };
+    const onViewport = () => {
+      if ((window.visualViewport?.height ?? window.innerHeight) - startH > 120) dismiss(); // the keyboard went away
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.visualViewport?.addEventListener('resize', onViewport);
+    return () => {
+      document.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('scroll', onScroll);
+      window.visualViewport?.removeEventListener('resize', onViewport);
+    };
+  }, [visible, dismiss]);
+
+  /** "None of these": close the list and carry on with the calories. */
+  const typeItMyself = () => {
+    dismiss();
+    const calories = input.current?.closest('form')?.querySelector<HTMLInputElement>('input[inputmode="numeric"]');
+    calories?.focus();
+  };
+  const keepFocus = (e: { preventDefault: () => void }) => e.preventDefault(); // so a tap on the list lands
+
   return (
-    <div className="food-suggest">
+    <div className="food-suggest" ref={wrap}>
       <input
+        ref={input}
         id={id}
         className="input"
         value={value}
@@ -138,35 +186,45 @@ function FoodNameInput({ id, value, onChange, onPick, foods, autoFocus }: { id: 
         autoComplete="off"
         role="combobox"
         aria-autocomplete="list"
-        aria-expanded={matches.length > 0}
+        aria-expanded={visible}
         aria-controls={listId}
         onChange={(e) => {
           onChange(e.target.value);
+          setDismissedFor(null); // the name changed: suggestions may come back
           setOpen(true);
         }}
         onFocus={() => setOpen(true)}
-        onBlur={() => window.setTimeout(() => setOpen(false), 150)}
-        onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}
+        onBlur={() => window.setTimeout(() => wrap.current && !wrap.current.contains(document.activeElement) && dismiss(), 150)}
+        onKeyDown={(e) => e.key === 'Escape' && dismiss()}
       />
-      {matches.length > 0 && (
-        <ul id={listId} className="food-suggest-list" role="listbox" aria-label="Foods you've had">
-          {matches.map((f) => (
-            <li key={f.name} role="option" aria-selected={false}>
-              <button
-                type="button"
-                className="food-suggest-row"
-                onMouseDown={(e) => e.preventDefault()} // keep the box focused so the tap lands
-                onClick={() => {
-                  onPick(f);
-                  setOpen(false);
-                }}
-              >
-                <span className="food-suggest-name">{f.name}</span>
-                <span className="food-suggest-nums">{suggestionPreview(f)}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
+      {visible && (
+        <div className="food-suggest-list">
+          <button type="button" className="food-suggest-close" aria-label="Close suggestions" onPointerDown={keepFocus} onMouseDown={keepFocus} onClick={dismiss}>
+            ×
+          </button>
+          <ul id={listId} role="listbox" aria-label="Foods you've had">
+            {matches.map((f) => (
+              <li key={f.name} role="option" aria-selected={false}>
+                <button
+                  type="button"
+                  className="food-suggest-row"
+                  onPointerDown={keepFocus}
+                  onMouseDown={keepFocus}
+                  onClick={() => {
+                    onPick(f);
+                    setOpen(false);
+                  }}
+                >
+                  <span className="food-suggest-name">{f.name}</span>
+                  <span className="food-suggest-nums">{suggestionPreview(f)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          <button type="button" className="food-suggest-row food-suggest-none" onPointerDown={keepFocus} onMouseDown={keepFocus} onClick={typeItMyself}>
+            None of these, I’ll type it myself
+          </button>
+        </div>
       )}
     </div>
   );
