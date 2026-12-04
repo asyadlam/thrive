@@ -6,14 +6,15 @@ import EntryForm from '../components/EntryForm';
 import TalkView from '../components/TalkView';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { useBook } from '../lib/book';
-import { deleteEntry, formatDay, getEntry, saveQuickEntry, type JournalEntry, type QuickDraft } from '../lib/journal';
+import { deleteEntry, formatDay, getEntry, kindOf, saveQuickEntry, type JournalEntry, type QuickDraft } from '../lib/journal';
+import { KindPill } from '../components/EntryKind';
 
 type Status = 'loading' | 'ready' | 'not-found' | 'error';
 
 export default function EntryDetailPage() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
-  const { book, base, page } = useBook();
+  const { book, base } = useBook();
 
   const [status, setStatus] = useState<Status>('loading');
   const [entry, setEntry] = useState<JournalEntry | undefined>();
@@ -75,8 +76,18 @@ export default function EntryDetailPage() {
     }
   }
 
-  const title = entry?.type === 'talk' ? page : 'Quick entry';
-  const subtitle = entry ? formatDay(entry.date) : '';
+  const kind = entry ? kindOf(entry, book) : 'journal';
+  // A page's name follows its kind ("Journal page", "Dream", "Nightmare").
+  const pageName = kind === 'journal' ? 'Journal page' : kind === 'dream' ? 'Dream' : 'Nightmare';
+  const title = entry?.type === 'talk' ? pageName : 'Quick entry';
+  const subtitle = entry ? (
+    <>
+      {formatDay(entry.date)}
+      <KindPill kind={kind} />
+    </>
+  ) : (
+    ''
+  );
 
   return (
     <PageShell title={status === 'ready' ? title : 'Entry'} subtitle={subtitle} back={{ to: backTo, label: 'Look back' }}>
@@ -109,14 +120,14 @@ export default function EntryDetailPage() {
               <EntryView entry={entry} onEdit={handleEdit} onDelete={() => setConfirming(true)} />
             )
           ) : (
-            <TalkView entry={entry} onEdit={handleEdit} onDelete={() => setConfirming(true)} />
+            <TalkView entry={entry} label={pageName} onEdit={handleEdit} onDelete={() => setConfirming(true)} />
           )}
 
           {confirming && (
             <ConfirmDialog
               title="Delete this entry?"
               message={`This permanently removes your ${
-                entry.type === 'quick' ? 'quick entry' : page.toLowerCase()
+                entry.type === 'quick' ? 'quick entry' : pageName.toLowerCase()
               } from ${formatDay(entry.date)}. This can't be undone.`}
               confirmLabel="Delete"
               busy={deleting}

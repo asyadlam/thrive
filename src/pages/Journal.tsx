@@ -5,19 +5,26 @@ import DreamsSection from '../components/DreamsSection';
 import HealthSection from '../components/HealthSection';
 import { loadSettings } from '../lib/settings';
 import { CalendarIcon, LetterIcon, MyLifeIcon } from '../components/icons';
-import { formatTime, listTalkEntries, talkEntryLabel, todayKey, type TalkEntry } from '../lib/journal';
+import { formatTime, kindOf, listTalkEntries, talkEntryLabel, todayKey, type Book, type TalkEntry } from '../lib/journal';
+import { DREAMS_BASE } from '../lib/book';
+import { KindPill } from '../components/EntryKind';
 
 export default function Journal() {
   const date = useMemo(() => todayKey(), []);
-  const [talkEntries, setTalkEntries] = useState<TalkEntry[]>([]);
+  const [talkEntries, setTalkEntries] = useState<(TalkEntry & { book: Book })[]>([]);
   const [{ showHealth, showDreams }] = useState(loadSettings);
 
   useEffect(() => {
     let active = true;
-    listTalkEntries(date)
-      .then((talks) => {
+    // Today's journal pages, plus any page from Dreams & Nightmares that was re-marked as Journal.
+    Promise.all([listTalkEntries(date), listTalkEntries(date, 'dreams').catch(() => [])])
+      .then(([talks, dreams]) => {
         if (!active) return;
-        setTalkEntries(talks);
+        const all = [
+          ...talks.map((t) => ({ ...t, book: 'journal' as Book })),
+          ...dreams.filter((d) => kindOf(d, 'dreams') === 'journal').map((d) => ({ ...d, book: 'dreams' as Book })),
+        ];
+        setTalkEntries(all.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
       })
       .catch(() => undefined); // the entry pages themselves explain storage problems
     return () => {
@@ -60,9 +67,12 @@ export default function Journal() {
           <ul className="talk-list">
             {talkEntries.map((t) => (
               <li key={t.id}>
-                <Link to={`/journal/talk/${t.id}`} className="talk-list-item">
+                <Link to={`${t.book === 'dreams' ? DREAMS_BASE : '/journal'}/talk/${t.id}`} className="talk-list-item">
                   <span className="talk-list-label">{talkEntryLabel(t)}</span>
-                  <span className="hint">{formatTime(t.updatedAt)}</span>
+                  <span className="hint kind-meta">
+                    {formatTime(t.updatedAt)}
+                    <KindPill kind={kindOf(t, t.book)} />
+                  </span>
                 </Link>
               </li>
             ))}

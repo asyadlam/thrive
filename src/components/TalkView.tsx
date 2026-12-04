@@ -1,11 +1,11 @@
 import { formatTime, talkEntryLabel, type TalkEntry } from '../lib/journal';
 import TalkSummaries from './TalkSummaries';
 
-type Props = { entry: TalkEntry; onEdit: () => void; onDelete: () => void };
+type Props = { entry: TalkEntry; label?: string; onEdit: () => void; onDelete: () => void };
 
-export default function TalkView({ entry, onEdit, onDelete }: Props) {
+export default function TalkView({ entry, label = 'Journal page', onEdit, onDelete }: Props) {
   return (
-    <article className="card saved-entry" aria-label="Journal page">
+    <article className="card saved-entry" aria-label={label}>
       <h2 className={`talk-view-title${entry.title ? '' : ' untitled'}`}>{talkEntryLabel(entry)}</h2>
       <p className="talk-view-body">{entry.body}</p>
       <TalkSummaries entry={entry} />

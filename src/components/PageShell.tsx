@@ -4,7 +4,7 @@ import PetCompanion, { type PetPose } from './PetCompanion';
 
 type Props = {
   title: string;
-  subtitle: string;
+  subtitle: ReactNode;
   back?: { to: string; label: string };
   /** The header companion pet at the top-right, next to the title. On by default: every page shows exactly one. */
   pet?: boolean;

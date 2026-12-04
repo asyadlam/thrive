@@ -1802,17 +1802,22 @@ select.input { appearance: auto; }
 .day-mark { display: inline-block; flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; }
 .day-mark.page { background: var(--green-500); } /* journal entry: filled dot */
 .day-mark.quick { border: 1.5px solid var(--green-700); } /* quick entry: ring */
-.day-mark.dream { box-shadow: inset 2.5px -1px 0 0 var(--green-700); transform: rotate(30deg); } /* dream: crescent moon, like ☾ */
+.day-mark.dream, .day-mark.nightmare { transform: rotate(30deg); } /* dream and nightmare: a crescent moon, like ☾ */
+.day-mark.dream { box-shadow: inset 2.5px -1px 0 0 #76669F; } /* lavender */
+.day-mark.nightmare { box-shadow: inset 3.5px -1px 0 0 #6E4F69; } /* plum, a slightly fuller moon */
 .day.selected .day-mark.page { background: #fff; }
 .day.selected .day-mark.quick { border-color: #fff; }
 .day.selected .day-mark.dream { box-shadow: inset 2.5px -1px 0 0 #fff; }
+.day.selected .day-mark.nightmare { box-shadow: inset 3.5px -1px 0 0 #fff; }
 .calendar-legend {
   list-style: none; margin: 10px 0 0; padding: 10px 4px 0; border-top: 1px solid var(--sand);
   display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 16px; font-size: 0.8rem; color: var(--ink-soft);
 }
 .calendar-legend li { display: inline-flex; align-items: center; gap: 6px; }
 .calendar-legend .day-mark { width: 9px; height: 9px; }
-.calendar-legend .day-mark.dream { box-shadow: inset 3px -1px 0 0 var(--green-700); }
+.calendar-legend .day-mark.dream { box-shadow: inset 3px -1px 0 0 #76669F; }
+.calendar-legend .day-mark.nightmare { box-shadow: inset 4px -1px 0 0 #6E4F69; }
+.legend-count { margin-left: 4px; color: var(--ink-soft); font-weight: 700; }
 
 /* ---------- My Life lists: one Lists section (overview rows, new-list ideas, wishlist / bucket list pages) ---------- */
 .list-link-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
@@ -2424,3 +2429,19 @@ html.page-shell .food-memory-list { margin-bottom: 16px; } /* the menu follows t
 /* The menu isn't pinned over the foods: it sits after the last food and shows when you scroll to the very end. */
 html.page-shell .bottom-nav { position: relative; left: auto; transform: none; flex: none; margin: 0 auto; }
 html.page-shell.keyboard-open .bottom-nav { display: none; } /* and never pops up while you're typing */
+
+/* Entry kinds: the bubbles on the writing page and the small pill beside a date (the book's colors). */
+.kind-bubbles { display: flex; gap: 8px; margin-top: -4px; }
+.kind-bubble { flex: 1 1 0; min-width: 0; min-height: 44px; padding: 0 12px; border-radius: 999px; border: 1.5px solid; font: inherit; font-weight: 700; font-size: 0.88rem; white-space: nowrap; color: var(--ink); cursor: pointer; }
+.kind-bubble.journal { background: #EEF4EF; border-color: #CFE0D3; }
+.kind-bubble.dream { background: #F2EFF8; border-color: #DAD3EB; }
+.kind-bubble.nightmare { background: #F0E7EE; border-color: #D8C5D4; }
+.kind-bubble.journal.on { background: var(--green-700); border-color: var(--green-700); color: #fff; }
+.kind-bubble.dream.on { background: #76669F; border-color: #76669F; color: #fff; }
+.kind-bubble.nightmare.on { background: #6E4F69; border-color: #6E4F69; color: #fff; }
+.kind-bubble:focus-visible { outline: 2px solid var(--green-500); outline-offset: 2px; }
+.kind-pill { display: inline-block; vertical-align: middle; padding: 2px 9px; border-radius: 999px; font-size: 0.78rem; font-weight: 700; line-height: 1.4; white-space: nowrap; }
+.kind-pill.dream { background: #E6E0F1; color: #4E4470; }
+.kind-pill.nightmare { background: #DCC8D8; color: #5A3F55; }
+.subtitle .kind-pill { margin-left: 8px; }
+.kind-meta { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }

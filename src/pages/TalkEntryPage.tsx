@@ -2,7 +2,8 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { READ_FAILED, SAVE_FAILED } from '../lib/messages';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import PageShell from '../components/PageShell';
-import { LIMITS, formatDay, formatTime, getTalkEntry, saveTalkEntry, talkSummariesOf, todayKey, type TalkEntry } from '../lib/journal';
+import { LIMITS, formatDay, formatTime, getTalkEntry, kindOf, saveTalkEntry, talkSummariesOf, todayKey, type EntryKind, type TalkEntry } from '../lib/journal';
+import { KindBubbles } from '../components/EntryKind';
 import { useBook } from '../lib/book';
 import DictationButton from '../components/DictationButton';
 import TalkSummaries from '../components/TalkSummaries';
@@ -21,6 +22,8 @@ export default function TalkEntryPage() {
   const [entry, setEntry] = useState<TalkEntry | undefined>();
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
+  // Journal by default here; a new page in Dreams & Nightmares starts as a Dream.
+  const [kind, setKind] = useState<EntryKind>(book === 'dreams' ? 'dream' : 'journal');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [justSaved, setJustSaved] = useState(false);
@@ -39,6 +42,7 @@ export default function TalkEntryPage() {
         setEntry(saved);
         setTitle(saved.title);
         setBody(saved.body);
+        setKind(kindOf(saved, book));
         setStatus('ready');
       })
       .catch((err: unknown) => {
@@ -52,7 +56,8 @@ export default function TalkEntryPage() {
     };
   }, [id, entry?.id, book]);
 
-  const dirty = title !== (entry?.title ?? '') || body !== (entry?.body ?? '');
+  const savedKind: EntryKind = entry ? kindOf(entry, book) : book === 'dreams' ? 'dream' : 'journal';
+  const dirty = title !== (entry?.title ?? '') || body !== (entry?.body ?? '') || (!!entry && kind !== savedKind);
 
   /** Saves the page; returns the saved entry, or null if it couldn't be saved. */
   async function persist(): Promise<TalkEntry | null> {
@@ -63,9 +68,10 @@ export default function TalkEntryPage() {
     setSaving(true);
     setError(null);
     try {
-      const saved = await saveTalkEntry({ title, body }, entry, book);
+      const saved = await saveTalkEntry({ title, body, kind }, entry, book);
       setEntry(saved);
       setTitle(saved.title);
+      setKind(kindOf(saved, book));
       setJustSaved(true);
       if (!id) navigate(`${base}/talk/${saved.id}`, { replace: true, state: from ? { from } : null });
       return saved;
@@ -127,6 +133,17 @@ export default function TalkEntryPage() {
               }}
             />
           </div>
+
+          {/* Dream / Nightmare: only on Dreams & Nightmares pages, not on "Need to talk about it". */}
+          {book === 'dreams' && (
+            <KindBubbles
+              value={kind}
+              onChange={(k) => {
+                setKind(k);
+                setJustSaved(false);
+              }}
+            />
+          )}
 
           <div className="field">
             <label htmlFor="talk-body" className="sr-only">

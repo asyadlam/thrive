@@ -11,7 +11,23 @@ type EntryBase = {
   date: string; // local calendar day, YYYY-MM-DD
   createdAt: string; // ISO timestamp
   updatedAt: string; // ISO timestamp
+  /**
+   * What the writing is: a journal entry, a dream or a nightmare (the bubbles on the writing page). Missing on
+   * entries written before the bubbles existed: then it follows where the entry is kept (see kindOf).
+   */
+  kind?: EntryKind;
 };
+
+/** The three kinds an entry can be marked as. */
+export type EntryKind = 'journal' | 'dream' | 'nightmare';
+export const ENTRY_KINDS: EntryKind[] = ['journal', 'dream', 'nightmare'];
+export const KIND_LABEL: Record<EntryKind, string> = { journal: 'Journal', dream: 'Dream', nightmare: 'Nightmare' };
+export const isEntryKind = (v: unknown): v is EntryKind => v === 'journal' || v === 'dream' || v === 'nightmare';
+/**
+ * An entry's kind. Entries stay in the store they were written in (so syncing never duplicates them); the kind
+ * alone decides how they're shown and counted. Unmarked entries: Dream in Dreams & Nightmares, else Journal.
+ */
+export const kindOf = (entry: JournalEntry, book: Book): EntryKind => (isEntryKind(entry.kind) ? entry.kind : book === 'dreams' ? 'dream' : 'journal');
 
 /** "Quick entry": one per day. */
 export type QuickEntry = EntryBase & {
@@ -94,7 +110,7 @@ export type Book = 'journal' | 'dreams';
 const storeOf = (book: Book) => (book === 'dreams' ? DREAMS_STORE : JOURNAL_STORE);
 
 export type QuickDraft = Pick<QuickEntry, 'mood' | 'positives' | 'note' | 'intention'>;
-export type TalkDraft = Pick<TalkEntry, 'title' | 'body'>;
+export type TalkDraft = Pick<TalkEntry, 'title' | 'body'> & { kind?: EntryKind };
 
 /** Today's date in the user's own time zone, e.g. "2026-11-18". */
 export function todayKey(d = new Date()): string {
@@ -167,6 +183,7 @@ export async function saveTalkEntry(draft: TalkDraft, existing?: TalkEntry, book
     date: existing?.date ?? todayKey(),
     title: draft.title.trim(),
     body: draft.body, // kept exactly as written; no length limit
+    ...(draft.kind ? { kind: draft.kind } : existing?.kind ? { kind: existing.kind } : {}),
     ...(existing && talkSummariesOf(existing).length ? { talkSummaries: talkSummariesOf(existing) } : {}), // editing keeps every talk summary
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,

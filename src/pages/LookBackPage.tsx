@@ -17,6 +17,7 @@ import {
   formatDay,
   formatShortDay,
   formatTime,
+  kindOf,
   listEntriesBetween,
   talkEntryLabel,
   todayKey,
@@ -26,6 +27,7 @@ import {
 import EmptyState from '../components/EmptyState';
 import EntryView from '../components/EntryView';
 import MakeBookCard from '../components/ThriveBook';
+import { KindPill } from '../components/EntryKind';
 import { loadSettings } from '../lib/settings';
 
 type Status = 'loading' | 'ready' | 'error';
@@ -34,18 +36,23 @@ const monthParam = ({ year, month }: YearMonth) => `${year}-${String(month + 1).
 
 /** An entry on the calendar, with which journal it's from (dreams are stored separately). */
 type DayEntry = JournalEntry & { book: Book };
-/** The three kinds of writing a day can show: a quick entry, a journal page, a dream or nightmare. */
-type Mark = 'quick' | 'page' | 'dream';
-const markOf = (e: DayEntry): Mark => (e.book === 'dreams' ? 'dream' : e.type === 'quick' ? 'quick' : 'page');
+/** The kinds of writing a day can show: a quick entry, a journal page, a dream, a nightmare (by its kind). */
+type Mark = 'quick' | 'page' | 'dream' | 'nightmare';
+const markOf = (e: DayEntry): Mark => {
+  const kind = kindOf(e, e.book);
+  if (kind === 'dream' || kind === 'nightmare') return kind;
+  return e.type === 'quick' ? 'quick' : 'page';
+};
 const MARKS: { mark: Mark; label: string }[] = [
   { mark: 'page', label: 'Journal entry' },
   { mark: 'quick', label: 'Quick entry' },
-  { mark: 'dream', label: 'Dream or nightmare' },
+  { mark: 'dream', label: 'Dream' },
+  { mark: 'nightmare', label: 'Nightmare' },
 ];
 
 function sortForDay(entries: DayEntry[]) {
-  // Quick entry first, then journal pages oldest → newest, then dreams oldest → newest.
-  const rank = (e: DayEntry) => ({ quick: 0, page: 1, dream: 2 })[markOf(e)];
+  // Quick entry first, then journal pages oldest → newest, then dreams and nightmares oldest → newest.
+  const rank = (e: DayEntry) => ({ quick: 0, page: 1, dream: 2, nightmare: 2 })[markOf(e)];
   return [...entries].sort((a, b) => rank(a) - rank(b) || a.createdAt.localeCompare(b.createdAt));
 }
 
@@ -65,20 +72,20 @@ export default function LookBackPage() {
   const [status, setStatus] = useState<Status>('loading');
   const [byDay, setByDay] = useState<Map<string, DayEntry[]>>(new Map());
   const [{ showDreams }] = useState(loadSettings);
-  const marks = showDreams ? MARKS : MARKS.filter((m) => m.mark !== 'dream');
 
   useEffect(() => {
     let active = true;
     setStatus('loading');
     const { start, end } = monthRange(shown);
-    // Dreams only appear when Dreams & Nightmares is turned on in Settings.
-    Promise.all([listEntriesBetween(start, end), showDreams ? listEntriesBetween(start, end, 'dreams') : Promise.resolve([])])
+    // Entries from Dreams & Nightmares appear when it's turned on in Settings (and always when one was re-marked
+    // as Journal). Journal pages marked Dream or Nightmare are journal entries, so they always appear.
+    Promise.all([listEntriesBetween(start, end), listEntriesBetween(start, end, 'dreams').catch(() => [])])
       .then(([journal, dreams]) => {
         if (!active) return;
         const map = new Map<string, DayEntry[]>();
         const add = (e: DayEntry) => map.set(e.date, [...(map.get(e.date) ?? []), e]);
         journal.forEach((e) => add({ ...e, book: 'journal' }));
-        dreams.forEach((e) => add({ ...e, book: 'dreams' }));
+        dreams.filter((e) => showDreams || kindOf(e, 'dreams') === 'journal').forEach((e) => add({ ...e, book: 'dreams' }));
         setByDay(map);
         setStatus('ready');
       })
@@ -98,6 +105,11 @@ export default function LookBackPage() {
   };
 
   const selectedEntries = selectedDay ? sortForDay(byDay.get(selectedDay) ?? []) : [];
+  // The legend, with how many of each this month: dreams and nightmares are listed when Dreams & Nightmares is on
+  // or the month has one.
+  const monthCounts = new Map<Mark, number>();
+  for (const list of byDay.values()) for (const e of list) monthCounts.set(markOf(e), (monthCounts.get(markOf(e)) ?? 0) + 1);
+  const marks = MARKS.filter((m) => (m.mark !== 'dream' && m.mark !== 'nightmare') || showDreams || monthCounts.get(m.mark));
   const selectedInView = selectedDay && selectedDay.startsWith(monthParam(shown));
 
   return (
@@ -158,11 +170,12 @@ export default function LookBackPage() {
             );
           })}
         </div>
-        <ul className="calendar-legend" aria-label="What the marks mean">
+        <ul className="calendar-legend" aria-label={`What the marks mean, and how many in ${monthLabel(shown)}`}>
           {marks.map((m) => (
             <li key={m.mark}>
               <span className={`day-mark ${m.mark}`} aria-hidden="true" />
               {m.label}
+              {status === 'ready' && <span className="legend-count">{monthCounts.get(m.mark) ?? 0}</span>}
             </li>
           ))}
         </ul>
@@ -186,7 +199,7 @@ export default function LookBackPage() {
             ) : (
               <ul className="talk-list">
                 {selectedEntries.map((e) =>
-                  e.type === 'quick' && e.book !== 'dreams' ? (
+                  e.type === 'quick' && markOf(e) === 'quick' ? (
                     // The day's quick entry, read-only here: it's edited on Daily Sprout.
                     <li key={e.id} className="lookback-quick">
                       <EntryView entry={e} openInSprout />
@@ -205,8 +218,10 @@ export default function LookBackPage() {
                         <>
                           <span className="entry-item-main">
                             <span className={`talk-list-label${e.title ? '' : ' untitled'}`}>{talkEntryLabel(e)}</span>
-                            <span className="hint">
-                              {e.book === 'dreams' ? 'Dream' : 'Journal page'} · {formatTime(e.createdAt)}
+                            <span className="hint kind-meta">
+                              {markOf(e) === 'page' ? 'Journal page · ' : ''}
+                              {formatTime(e.createdAt)}
+                              <KindPill kind={kindOf(e, e.book)} />
                             </span>
                           </span>
                         </>

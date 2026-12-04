@@ -3,6 +3,7 @@ import {
   formatLongDay,
   formatTime,
   cleanTranscript,
+  isEntryKind,
   isIsoTime,
   legacySummaryId,
   listAllEntries,
@@ -194,7 +195,7 @@ function checkEntry(raw: unknown, i: number): JournalEntry {
     const id = isStr(e.id) && e.id.startsWith('talk-') ? e.id : `talk-${newId()}`;
     // "From your talk" summaries are optional. Keep each one that has text (filling in a missing id or date);
     // an older backup's single summary becomes the first item, with the same id it gets on this device.
-    const { talkSummary, talkSummaries, ...rest } = e;
+    const { talkSummary, talkSummaries, kind, ...rest } = e;
     const updatedAt = isStr(e.updatedAt) ? e.updatedAt : new Date().toISOString();
     const list: TalkSummary[] = [];
     if (Array.isArray(talkSummaries)) {
@@ -216,7 +217,7 @@ function checkEntry(raw: unknown, i: number): JournalEntry {
     }
     const unique = list.filter((s, i) => list.findIndex((o) => o.id === s.id) === i);
     const summaries = unique.length ? { talkSummaries: unique } : {};
-    return withMetadata({ ...(rest as object), ...summaries, type: 'talk', date, id } as JournalEntry);
+    return withMetadata({ ...(rest as object), ...summaries, ...(isEntryKind(kind) ? { kind } : {}), type: 'talk', date, id } as JournalEntry);
   }
   return fail('unknown entry type');
 }

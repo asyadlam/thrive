@@ -3,10 +3,10 @@
   show exactly the same pages with the same page numbers. Text is measured with the same Nunito font files the
   PDF embeds, so a line that fits on screen fits in the PDF too. Loaded only when a book is made (it brings jsPDF).
 
-  Order: cover, contents (with a color key), then only what was ticked: the entries as one flow in date order, like
-  a diary (journal entries, quick entries, dreams and nightmares mixed by day, a divider page per month; journal
-  entries and dreams start a page each, quick entries share lighter pages), then the health journey summary (a
-  chapter page and one page of numbers and a curve), then "The End". The whole body is laid out first; the contents pages are then written
+  Order, always the same: cover, contents (with a color key), then only the sections whose content was ticked:
+  the Journal (a title page, then journal entries, dreams and nightmares mixed by day like one diary, each on its
+  own page, a soft month banner on the first page of each month), Quick entries (a divider, then several to a page in date order), the health journey
+  summary (a divider and one page of numbers and a curve), then "The End". The whole body is laid out first; the contents pages are then written
   with the real page numbers (counting the cover and the contents pages themselves), repeated until the number
   of contents pages is stable.
 */
@@ -39,7 +39,7 @@ export const COLORS = {
   green500: '#6B9E7A',
   green700: '#4A7356',
   tintSage: '#E4EDDC',
-  sand: '#F0E8DC',
+  sand: '#E4E9E1', // thin rules and quiet chips: a cool sage-grey, no warm tones
 };
 
 export type BookItem =
@@ -150,16 +150,21 @@ const monthKey = (date: string) => date.slice(0, 7);
  */
 export const KINDS = {
   journal: { label: 'Journal entry', tint: '#DDEADF', accent: '#7FA98A' },
-  quick: { label: 'Quick entry', tint: '#F5EAC6', accent: '#D6BC6A' },
-  talk: { label: 'From your talk', tint: '#F8E3D8', accent: '#E0A98E' },
+  quick: { label: 'Quick entry', tint: '#DDEBF6', accent: '#8DB3D4' }, // soft sky blue
+  talk: { label: 'From your talk', tint: '#F6DEE8', accent: '#D78FAB' }, // soft rose, no orange in it
   dream: { label: 'Dream', tint: '#E6E0F1', accent: '#A99CC9' },
   nightmare: { label: 'Nightmare', tint: '#DCC8D8', accent: '#86627F' },
-  health: { label: 'Health journey', tint: '#F0E2D7', accent: '#BC8F74' },
+  health: { label: 'Health journey', tint: '#D9EBE8', accent: '#6E9F99' }, // dusty teal
 } as const;
 export type Kind = keyof typeof KINDS;
 
-/** The parts a book can have, in book order: the entries (one date-ordered flow), the health journey, The End. */
-type Part = 'flow' | 'health' | 'end';
+/**
+ * The sections of a book, in this fixed order: the Journal (journal entries, dreams and nightmares, one diary in
+ * date order), Quick entries, the health journey, then The End (a boundary, never a contents row).
+ */
+type Part = 'journal' | 'quick' | 'health' | 'end';
+const JOURNAL_TITLE = 'Journal';
+const QUICK_TITLE = 'Quick entries';
 const HEALTH_TITLE = 'My health journey';
 
 /**
@@ -168,9 +173,8 @@ const HEALTH_TITLE = 'My health journey';
  */
 type Mark = { part: Part; level: 0 | 1 | 2; label: string; detail: string; bodyIndex: number; fresh: boolean; kind?: Kind };
 
-/** A dream is a "Nightmare" when its own words say so; otherwise a "Dream". (Dreams have no field for this.) */
-export const dreamKind = (e: JournalEntry) =>
-  /nightmare/i.test(e.type === 'talk' ? `${e.title} ${e.body}` : `${e.note} ${e.positives.join(' ')} ${e.intention}`) ? 'Nightmare' : 'Dream';
+/** A dream or a nightmare, by the kind it was marked with (the bubbles on the writing page). */
+export const dreamKind = (e: JournalEntry) => (e.kind === 'nightmare' ? 'Nightmare' : 'Dream');
 
 const fmt = (n: number) => Math.round(n).toLocaleString('en-US');
 
@@ -315,11 +319,19 @@ function layoutBody(measure: Measure, input: BookInput): { pages: BookPage[]; ma
   const periodLine = input.period.shape === 'all' ? 'All time' : input.period.label;
 
   /** One entry on its own page(s): date, a chip naming its kind (and mood), title, the words, its talk summaries. */
-  const fullEntry = (entry: JournalEntry, k: Kind, onStart: () => void) => {
+  const fullEntry = (entry: JournalEntry, k: Kind, onStart: () => void, banner?: { title: string; line: string; kind: Kind }) => {
     continued = '';
     kind = k;
     startPage();
     onStart();
+    // A new month: a soft banner across the top of its first page (instead of a page of its own).
+    if (banner) {
+      page.items.push({ kind: 'rect', x: L, y, w: WIDTH, h: 60, r: 14, fill: KINDS[banner.kind].tint });
+      page.items.push({ kind: 'rect', x: L + 14, y: y + 14, w: 4, h: 32, r: 2, fill: KINDS[banner.kind].accent });
+      page.items.push({ kind: 'text', x: L + 28, y: y + 12, text: banner.title, size: 19, bold: true, color: COLORS.ink });
+      page.items.push({ kind: 'text', x: L + 28, y: y + 37, text: banner.line, size: 9.5, color: COLORS.ink });
+      y += 60 + 24;
+    }
     continued = `${shortDay(entry.date)} · continued`;
     text(dayLabel(entry.date), L, 9.5, COLORS.inkSoft, true);
     y += 20;
@@ -397,14 +409,12 @@ function layoutBody(measure: Measure, input: BookInput): { pages: BookPage[]; ma
     }
   };
 
-  /* ---------- The entries: one flow in date order, like a diary ---------- */
-  // Journal entries, quick entries and dreams and nightmares (whichever are ticked) mixed by day, then by when
-  // each was written. Each keeps its own style: journal entries and dreams start a page each; quick entries are
-  // lighter and share pages. A divider page opens each month, in the tint of what the month mostly holds.
+  /* ---------- The Journal: journal entries, dreams and nightmares, one diary in date order ---------- */
+  // Mixed by day, then by when each was written; each starts a page of its own and keeps its own colors and
+  // label. A divider page opens each month, in the tint of what the month mostly holds.
   type Item = { entry: JournalEntry; kind: Kind };
   const flow: Item[] = [
     ...input.journal.map((entry) => ({ entry, kind: 'journal' as Kind })),
-    ...input.quick.map((entry) => ({ entry, kind: 'quick' as Kind })),
     ...input.dreams.map((entry) => ({ entry, kind: (dreamKind(entry) === 'Nightmare' ? 'nightmare' : 'dream') as Kind })),
   ].sort((p, q) => p.entry.date.localeCompare(q.entry.date) || (p.entry.createdAt ?? '').localeCompare(q.entry.createdAt ?? ''));
   const months: { key: string; items: Item[] }[] = [];
@@ -417,7 +427,6 @@ function layoutBody(measure: Measure, input: BookInput): { pages: BookPage[]; ma
     const n = (k: Kind) => items.filter((i) => i.kind === k).length;
     return [
       n('journal') ? plural(n('journal'), 'journal entry', 'journal entries') : '',
-      n('quick') ? plural(n('quick'), 'quick entry', 'quick entries') : '',
       n('dream') ? plural(n('dream'), 'dream') : '',
       n('nightmare') ? plural(n('nightmare'), 'nightmare') : '',
     ]
@@ -428,44 +437,66 @@ function layoutBody(measure: Measure, input: BookInput): { pages: BookPage[]; ma
   const monthKind = (items: Item[]): Kind => {
     const n = (k: Kind) => items.filter((i) => i.kind === k).length;
     const dreams = n('dream') + n('nightmare');
-    const best = Math.max(n('journal'), n('quick'), dreams);
-    if (n('journal') === best) return 'journal';
-    if (dreams === best) return n('nightmare') > n('dream') ? 'nightmare' : 'dream';
-    return 'quick';
+    if (n('journal') >= dreams) return 'journal';
+    return n('nightmare') > n('dream') ? 'nightmare' : 'dream';
   };
 
-  if (flow.length) mark('flow', 0, 'Entries', plural(flow.length, 'entry', 'entries'));
+  // The section's title page, like Quick entries and My health journey.
+  if (flow.length) {
+    divider(JOURNAL_TITLE, periodLine, countLine(flow), 'journal');
+    mark('journal', 0, JOURNAL_TITLE, plural(flow.length, 'entry', 'entries'), 'journal');
+  }
   for (const m of months) {
     const [yy, mm] = m.key.split('-').map(Number);
-    divider(monthName(yy, mm - 1), String(yy), countLine(m.items), monthKind(m.items));
-    mark('flow', 1, monthLabel(m.key), plural(m.items.length, 'entry', 'entries'));
-    let onQuickPage = false;
+    // Each month opens with a banner on its first entry's page (a month book's title page already names it).
+    const banner = input.period.shape === 'month' ? undefined : { title: `${monthName(yy, mm - 1)} ${yy}`, line: countLine(m.items), kind: monthKind(m.items) };
+    let first = true;
     for (const it of m.items) {
       const e = it.entry;
-      if (it.kind !== 'quick' || e.type !== 'quick') {
-        onQuickPage = false;
-        const title = e.type === 'talk' && e.title ? e.title : '';
-        const label =
-          it.kind === 'journal'
-            ? `${shortDay(e.date)} · ${e.type === 'talk' ? title || 'Untitled' : 'Quick entry'}`
-            : `${shortDay(e.date)} · ${KINDS[it.kind].label}${title ? `: ${title}` : ''}`;
-        fullEntry(e, it.kind, () => mark('flow', 2, label, '', it.kind));
-        continue;
+      const title = e.type === 'talk' && e.title ? e.title : '';
+      const label =
+        it.kind === 'journal'
+          ? `${shortDay(e.date)} · ${e.type === 'talk' ? title || 'Untitled' : 'Quick entry'}`
+          : `${shortDay(e.date)} · ${KINDS[it.kind].label}${title ? `: ${title}` : ''}`;
+      const opening = first;
+      first = false;
+      fullEntry(
+        e,
+        it.kind,
+        () => {
+          if (opening && banner) mark('journal', 1, monthLabel(m.key), plural(m.items.length, 'entry', 'entries'));
+          mark('journal', 2, label, '', it.kind);
+        },
+        opening ? banner : undefined,
+      );
+    }
+  }
+
+  /* ---------- Quick entries: their own section after the Journal, several to a page, in date order ---------- */
+  const quicks = input.quick.filter((e): e is Extract<JournalEntry, { type: 'quick' }> => e.type === 'quick');
+  if (quicks.length) {
+    divider(QUICK_TITLE, periodLine, plural(quicks.length, 'quick entry', 'quick entries'), 'quick');
+    mark('quick', 0, QUICK_TITLE, plural(quicks.length, 'entry', 'entries'), 'quick');
+    kind = 'quick';
+    continued = 'Quick entries · continued';
+    startPage();
+    let month = '';
+    for (const e of quicks) {
+      // In a year or all-time book, a small month heading (kept with at least the first entry under it).
+      if (input.period.shape !== 'month' && monthKey(e.date) !== month) {
+        month = monthKey(e.date);
+        room(90);
+        mark('quick', 1, monthLabel(month), plural(quicks.filter((q) => monthKey(q.date) === month).length, 'entry', 'entries'));
+        text(monthLabel(month), L, 12.5, COLORS.ink, true);
+        y += 26;
       }
-      // A quick entry: on a shared, lighter page (a new one after a full-page entry or a divider).
       const note = e.note ? wrapAll(measure, e.note, WIDTH, 10.5) : [];
       const positives = e.positives.map((p) => wrapAll(measure, p, WIDTH - 13, 10.5));
       const intention = e.intention ? wrapAll(measure, e.intention, WIDTH, 10.5) : [];
       const height = 26 + note.length * 15.5 + positives.flat().length * 15.5 + (positives.length ? 4 : 0) + (intention.length ? 14 + intention.length * 15.5 : 0) + 22;
-      kind = 'quick';
-      if (!onQuickPage) {
-        continued = 'Quick entries · continued';
-        startPage();
-        onQuickPage = true;
-      } else if (height <= BOTTOM - TOP - 22) room(height); // kept whole on one page when it fits on one
+      if (height <= BOTTOM - TOP - 22) room(height); // kept whole on one page when it fits on one
       else room(60);
-      continued = 'Quick entries · continued';
-      mark('flow', 2, `${shortDay(e.date)} · Quick entry${e.mood ? ` · ${e.mood}` : ''}`, '', 'quick');
+      mark('quick', 2, `${shortDay(e.date)} · Quick entry${e.mood ? ` · ${e.mood}` : ''}`, '', 'quick');
       text(dayLabel(e.date), L, 9.5, COLORS.inkSoft, true);
       // "Quick entry · Calm" on the right: the kind in words, and the mood.
       const tag = `Quick entry${e.mood ? ` · ${e.mood}` : ''}`;
@@ -644,8 +675,9 @@ function toLocalDay(iso: string): string {
 type Row = { label: string; detail: string; pages: string; toPage: number; heading?: boolean; kind?: Kind };
 
 /**
- * The contents rows. A month book lists each entry (with its color dot); a year or all-time book lists each
- * month. The health journey is one heading row at the end. "The End" is never a row, and no range runs into it.
+ * The contents rows: one heading row per section in the book (Journal, Quick entries, My health journey) with
+ * its page range, and under the Journal and Quick entries, each entry (month book) or each month (year and all
+ * time). "The End" is never a row, and no range runs into it.
  */
 function contentsRows(input: BookInput, marks: Mark[], firstBody: number): Row[] {
   const startOf = (m: Mark) => firstBody + m.bodyIndex; // 0-based page index
@@ -662,10 +694,11 @@ function contentsRows(input: BookInput, marks: Mark[], firstBody: number): Row[]
   const rows: Row[] = [];
   marks.forEach((m, i) => {
     if (m.part === 'end') return;
-    if (m.part === 'health') {
-      if (m.level === 0) rows.push({ label: m.label, detail: '', pages: range(i), toPage: startOf(m), heading: true, kind: 'health' });
+    if (m.level === 0) {
+      rows.push({ label: m.label, detail: m.detail, pages: range(i), toPage: startOf(m), heading: true, kind: m.kind });
       return;
     }
+    if (m.part === 'health') return;
     const wanted = input.period.shape === 'month' ? 2 : 1;
     if (m.level !== wanted) return;
     rows.push({ label: m.label, detail: m.detail, pages: m.level === 2 ? String(startOf(m) + 1) : range(i), toPage: startOf(m), kind: m.kind });
@@ -763,9 +796,9 @@ function layoutCover(measure: Measure, input: BookInput, total: number): BookPag
   const dreamCount = input.dreams.length - nightmares;
   const parts = [
     input.journal.length ? plural(input.journal.length, 'journal entry', 'journal entries') : '',
-    input.quick.length ? plural(input.quick.length, 'quick entry', 'quick entries') : '',
     dreamCount ? plural(dreamCount, 'dream') : '',
     nightmares ? plural(nightmares, 'nightmare') : '',
+    input.quick.length ? plural(input.quick.length, 'quick entry', 'quick entries') : '',
     input.health?.days.length ? 'health journey' : '',
     plural(total, 'page'),
   ].filter(Boolean);

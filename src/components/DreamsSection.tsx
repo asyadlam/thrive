@@ -3,25 +3,37 @@ import { Link } from 'react-router-dom';
 import EmptyState from './EmptyState';
 import { SeeMore, useSectionAnchor } from './ListPreview';
 import { DREAMS_BASE } from '../lib/book';
-import { formatShortDay, listAllEntries, talkEntryLabel, type JournalEntry } from '../lib/journal';
+import { formatShortDay, kindOf, listAllEntries, talkEntryLabel, type Book, type JournalEntry } from '../lib/journal';
+import { KindPill } from './EntryKind';
+
+type Dream = JournalEntry & { book: Book };
 
 /** Newest first: by the day it was written, then by time. */
-const newest = (a: JournalEntry, b: JournalEntry) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt);
+const newest = (a: Dream, b: Dream) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt);
 
 /**
  * Dreams & Nightmares on the Journal tab: dream entries (stored apart from journal entries) and a way to write one.
  * Each opens the same writing page as a journal page, with the same opt-in "Talk about this".
  */
 export default function DreamsSection({ full = false }: { full?: boolean }) {
-  const [dreams, setDreams] = useState<JournalEntry[] | null>(null);
+  const [dreams, setDreams] = useState<Dream[] | null>(null);
   const [failed, setFailed] = useState(false);
   const sectionRef = useRef<HTMLElement>(null);
   useSectionAnchor('dreams', sectionRef);
 
   useEffect(() => {
     let active = true;
-    listAllEntries('dreams')
-      .then((all) => active && setDreams([...all].sort(newest)))
+    // Every entry marked Dream or Nightmare: from here, and journal pages re-marked as one. (A dream re-marked
+    // as Journal shows in the journal instead.)
+    Promise.all([listAllEntries('dreams'), listAllEntries()])
+      .then(([dreamStore, journal]) => {
+        if (!active) return;
+        const all: Dream[] = [
+          ...dreamStore.filter((e) => kindOf(e, 'dreams') !== 'journal').map((e) => ({ ...e, book: 'dreams' as Book })),
+          ...journal.filter((e) => e.type === 'talk' && kindOf(e, 'journal') !== 'journal').map((e) => ({ ...e, book: 'journal' as Book })),
+        ];
+        setDreams(all.sort(newest));
+      })
       .catch(() => active && setFailed(true));
     return () => {
       active = false;
@@ -50,10 +62,16 @@ export default function DreamsSection({ full = false }: { full?: boolean }) {
         <ul className="list-index">
           {(full ? dreams : dreams.slice(0, 1)).map((d) => ( // on the Journal tab: just the latest
             <li key={d.id}>
-              <Link to={d.type === 'talk' ? `${DREAMS_BASE}/talk/${d.id}` : `${DREAMS_BASE}/entry/${d.id}`} className="list-link">
+              <Link
+                to={`${d.book === 'dreams' ? DREAMS_BASE : '/journal'}/${d.type === 'talk' ? 'talk' : 'entry'}/${d.id}`}
+                className="list-link"
+              >
                 <span className="list-link-main">
                   <span className="list-link-title">{d.type === 'talk' ? talkEntryLabel(d) : 'Quick entry'}</span>
-                  <span className="list-link-meta">{formatShortDay(d.date)}</span>
+                  <span className="list-link-meta kind-meta">
+                    {formatShortDay(d.date)}
+                    <KindPill kind={kindOf(d, d.book)} />
+                  </span>
                 </span>
                 <span className="quick-action-arrow" aria-hidden="true">›</span>
               </Link>

@@ -2,7 +2,7 @@
   Thrive Book: what goes in a book, for which period. Everything comes from what's already on this device (the
   journal, Dreams & Nightmares, Health Journey days); nothing is sent anywhere and no AI is used.
 */
-import { listAllEntries, listEntriesBetween, talkSummariesOf, todayKey, type Book, type JournalEntry } from './journal';
+import { kindOf, listAllEntries, listEntriesBetween, talkSummariesOf, todayKey, type Book, type JournalEntry } from './journal';
 import { listHealthDays, type HealthDay } from './health';
 
 export type PeriodChoice = 'thisMonth' | 'pickMonth' | 'thisYear' | 'lastYear' | 'all';
@@ -88,12 +88,18 @@ export const isLoggedHealthDay = (d: HealthDay) =>
 export type BookMaterial = { journal: JournalEntry[]; quick: JournalEntry[]; dreams: JournalEntry[]; healthDays: HealthDay[] };
 
 export async function bookMaterial(period: BookPeriod): Promise<BookMaterial> {
-  const [entries, dreams, days] = await Promise.all([bookEntries(period), bookEntries(period, 'dreams').catch(() => []), listHealthDays().catch(() => [])]);
+  const [entries, dreamStore, days] = await Promise.all([bookEntries(period), bookEntries(period, 'dreams').catch(() => []), listHealthDays().catch(() => [])]);
   const inPeriod = (date: string) => period.shape === 'all' || (date >= period.start && date <= period.end);
+  // Each entry goes by its kind (Journal, Dream, Nightmare), wherever it's kept; the kind is written onto it here
+  // so the book never has to guess. Quick entries from the journal stay quick entries.
+  const all = [
+    ...entries.map((e) => ({ ...e, kind: kindOf(e, 'journal') })),
+    ...dreamStore.map((e) => ({ ...e, kind: kindOf(e, 'dreams') })),
+  ].sort((a, b) => a.date.localeCompare(b.date) || (a.createdAt ?? '').localeCompare(b.createdAt ?? ''));
   return {
-    journal: entries.filter((e) => e.type === 'talk'),
-    quick: entries.filter((e) => e.type === 'quick'),
-    dreams,
+    journal: all.filter((e) => e.type === 'talk' && e.kind === 'journal'),
+    quick: entries.filter((e) => e.type === 'quick' && kindOf(e, 'journal') === 'journal'),
+    dreams: all.filter((e) => e.kind === 'dream' || e.kind === 'nightmare'),
     healthDays: days.filter((d) => inPeriod(d.date) && isLoggedHealthDay(d)).sort((a, b) => a.date.localeCompare(b.date)),
   };
 }
