@@ -12,7 +12,12 @@ import { useEffect } from 'react';
 /** The keyboard counts as open when the visible height is this much shorter than the full screen. */
 const KEYBOARD_PX = 140;
 
-export function useAppShell(active: boolean): void {
+/**
+ * `chat`: the Talk chat (only its message list scrolls, the typing bar is pinned).
+ * `page`: an ordinary page with fields (Food memory): the page's content scrolls inside the shell, so the header
+ * and the tab bar never move with it, not even while the keyboard is open.
+ */
+export function useAppShell(active: boolean, mode: 'chat' | 'page' = 'chat'): void {
   useEffect(() => {
     if (!active) return;
     const root = document.documentElement;
@@ -30,9 +35,16 @@ export function useAppShell(active: boolean): void {
         root.style.setProperty('--shell-top', `${Math.round(vv ? vv.offsetTop : 0)}px`);
         root.classList.toggle('keyboard-open', keyboard);
         if (window.scrollY !== 0 && !keyboard) window.scrollTo(0, 0); // nothing left over when the keyboard closes
+        if (keyboard) keepFieldInView();
       });
     };
-    root.classList.add('app-shell');
+    const shellClass = mode === 'chat' ? 'app-shell' : 'page-shell';
+    root.classList.add(shellClass);
+    // Page mode: when the keyboard opens, the field being typed in stays in view inside the scrolling content.
+    const keepFieldInView = () => {
+      const el = document.activeElement as HTMLElement | null;
+      if (mode === 'page' && el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) el.scrollIntoView({ block: 'center' });
+    };
     fit();
     vv?.addEventListener('resize', fit);
     vv?.addEventListener('scroll', fit);
@@ -44,39 +56,9 @@ export function useAppShell(active: boolean): void {
       vv?.removeEventListener('scroll', fit);
       window.removeEventListener('resize', fit);
       window.removeEventListener('orientationchange', fit);
-      root.classList.remove('app-shell', 'keyboard-open');
+      root.classList.remove(shellClass, 'keyboard-open');
       root.style.removeProperty('--shell-h');
       root.style.removeProperty('--shell-top');
     };
-  }, [active]);
-}
-
-/**
- * For an ordinary scrolling page with fields (Food memory): marks the page while the on-screen keyboard is open, so
- * the bottom navigation steps aside and the page keeps extra room at its end (the last entry can always be seen).
- */
-export function useKeyboardRoom(active = true): void {
-  useEffect(() => {
-    if (!active) return;
-    const root = document.documentElement;
-    const vv = window.visualViewport;
-    let fullHeight = window.innerHeight;
-    const check = () => {
-      const visible = vv ? vv.height : window.innerHeight;
-      if (!vv || window.innerHeight - visible < KEYBOARD_PX) fullHeight = Math.max(window.innerHeight, visible);
-      const keyboard = fullHeight - visible;
-      root.classList.toggle('keyboard-room', keyboard >= KEYBOARD_PX);
-      root.style.setProperty('--keyboard-h', `${Math.max(0, Math.round(keyboard))}px`);
-    };
-    root.classList.add('has-keyboard-room');
-    check();
-    vv?.addEventListener('resize', check);
-    window.addEventListener('resize', check);
-    return () => {
-      vv?.removeEventListener('resize', check);
-      window.removeEventListener('resize', check);
-      root.classList.remove('has-keyboard-room', 'keyboard-room');
-      root.style.removeProperty('--keyboard-h');
-    };
-  }, [active]);
+  }, [active, mode]);
 }

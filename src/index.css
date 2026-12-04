@@ -836,7 +836,7 @@ a.letter-main:focus-visible { outline: 2px solid var(--green-500); outline-offse
 
 /* ---------- Food memory ---------- */
 .food-memory-list { list-style: none; margin: 0 0 32px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.food-memory-list.below-form, .food-memory-form + .food-memory-list { margin-top: 16px; }
+.food-memory-list.below-form, .food-memory-form + .food-memory-list { margin-top: 24px; }
 /* One card per food: the name line has Delete at its right (its own fixed space); the details line runs full width below. */
 .food-memory-item { position: relative; background: #fff; border: 1px solid var(--sand); border-radius: 14px; }
 .food-memory-text { display: flex; flex-direction: column; gap: 4px; width: 100%; padding: 12px 16px; text-align: left; background: none; border: 0; border-radius: 14px; font: inherit; color: var(--ink); cursor: pointer; }
@@ -848,12 +848,12 @@ a.letter-main:focus-visible { outline: 2px solid var(--green-500); outline-offse
 .food-memory-delete:hover { background: #FBEFEB; }
 .food-memory-delete:focus-visible { outline: 2px solid var(--help); outline-offset: -2px; }
 /* The add/edit form: one card in the normal flow, its buttons at its end (nothing sticky or floating). */
-.food-memory-form { position: relative; margin-bottom: 4px; }
+.food-memory-form { position: relative; margin-bottom: 8px; }
+/* Editing one food: its form gets clear space from the foods above and below it. */
+.food-memory-list > .food-memory-editing { margin: 12px 0; }
 .food-memory-form .form-actions { position: static; }
 .food-memory-list > li:has(> .food-memory-form) { list-style: none; }
-/* While the keyboard is open: the tab bar steps aside and the page keeps room below the last entry. */
-html.has-keyboard-room.keyboard-room .bottom-nav { display: none; }
-html.has-keyboard-room.keyboard-room .app-main { padding-bottom: calc(var(--keyboard-h, 45vh) + 24px); } /* the last entry can scroll above the keyboard */
+
 .food-form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
 .food-form-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 0.9rem; font-weight: 600; }
 .food-form-grid .food-form-wide { grid-column: 1 / -1; }
@@ -2392,3 +2392,21 @@ html.app-shell.keyboard-open .chat-note { display: none; } /* while typing, the 
 html.app-shell.keyboard-open .chat-list { flex: 1 1 auto; } /* and the bar sits right on top of the keyboard */
 html.app-shell.keyboard-open .app-main { padding-bottom: 4px; }
 html.app-shell .chat > div:empty { display: none; } /* the scroll marker for after the chat: no gap under the bar */
+
+/* ---------- Page shell (Food memory): the content scrolls inside; header and tab bar never move ---------- */
+html.page-shell, html.page-shell body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+html.page-shell .app {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: var(--shell-top, 0px);
+  height: 100vh;
+  height: 100dvh;
+  height: var(--shell-h, 100dvh);
+  min-height: 0;
+  overflow: hidden;
+}
+html.page-shell .app-header { position: relative; flex: none; }
+html.page-shell .app-main { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding-bottom: 32px; }
+html.page-shell .bottom-nav { position: relative; left: auto; transform: none; flex: none; margin: 0 auto; }
+html.page-shell.keyboard-open .bottom-nav { display: none; } /* while typing, the room goes to the form and the list */

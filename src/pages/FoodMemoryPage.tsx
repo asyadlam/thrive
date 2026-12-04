@@ -3,7 +3,7 @@ import PageShell from '../components/PageShell';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { SAVE_FAILED } from '../lib/messages';
 import { useDataVersion } from '../lib/dataEvents';
-import { useKeyboardRoom } from '../lib/appShell';
+import { useAppShell } from '../lib/appShell';
 import {
   FOOD_NAME_MAX,
   FOOD_PORTION_MAX,
@@ -40,7 +40,8 @@ export default function FoodMemoryPage() {
   const [confirm, setConfirm] = useState<SavedFood | null>(null);
   const [busy, setBusy] = useState(false);
   const version = useDataVersion();
-  useKeyboardRoom(); // while typing: the tab bar steps aside and the list keeps room to scroll fully into view
+  // The page's content scrolls inside a fixed shell: the header and tab bar never move with it, keyboard or not.
+  useAppShell(true, 'page');
 
   const refresh = useCallback(async () => {
     try {
@@ -197,7 +198,7 @@ export default function FoodMemoryPage() {
           <ul className={`food-memory-list${editing === 'new' ? ' below-form' : ''}`}>
             {foods.map((food) =>
               editing === food.id ? (
-                <li key={food.id}>{form}</li>
+                <li key={food.id} className="food-memory-editing">{form}</li>
               ) : (
                 <li key={food.id} className="food-memory-item">
                   <button type="button" className="food-memory-text" onClick={() => open(food.id, food)} aria-label={`Edit ${food.name}`}>
