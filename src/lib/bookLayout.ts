@@ -3,10 +3,10 @@
   show exactly the same pages with the same page numbers. Text is measured with the same Nunito font files the
   PDF embeds, so a line that fits on screen fits in the PDF too. Loaded only when a book is made (it brings jsPDF).
 
-  Order: cover, contents, then only what was ticked, in this order: journal entries (a divider page per month, each
-  entry starting on a new page), quick entries (a chapter of their own, several to a page), dreams and nightmares
-  (a chapter of their own, each on a new page), the health journey summary (a chapter page and one page of
-  numbers and a curve), then "The End". The whole body is laid out first; the contents pages are then written
+  Order: cover, contents (with a color key), then only what was ticked: the entries as one flow in date order, like
+  a diary (journal entries, quick entries, dreams and nightmares mixed by day, a divider page per month; journal
+  entries and dreams start a page each, quick entries share lighter pages), then the health journey summary (a
+  chapter page and one page of numbers and a curve), then "The End". The whole body is laid out first; the contents pages are then written
   with the real page numbers (counting the cover and the contents pages themselves), repeated until the number
   of contents pages is stable.
 */
@@ -15,7 +15,7 @@ import regularUrl from '../assets/fonts/Nunito_400Regular.ttf?url';
 import boldUrl from '../assets/fonts/Nunito_700Bold.ttf?url';
 import { formatLongDay, talkSummariesOf, type JournalEntry } from './journal';
 import { foodTotals, type HealthDay } from './health';
-import { monthName, talkCount, type BookPeriod } from './bookData';
+import { monthName, type BookPeriod } from './bookData';
 
 /* ------------------------------------------------ the page ------------------------------------------------ */
 
@@ -143,20 +143,30 @@ const shortDay = (key: string) => {
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const monthKey = (date: string) => date.slice(0, 7);
 
-/** The parts a book can have, in book order ("end" is The End page: a boundary, never a row of its own). */
-type Part = 'journal' | 'quick' | 'dreams' | 'health' | 'end';
-const PART_TITLE: Record<Exclude<Part, 'end'>, string> = {
-  journal: 'Journal entries',
-  quick: 'Quick entries',
-  dreams: 'Dreams and nightmares',
-  health: 'My health journey',
-};
+/**
+ * A soft color for every kind of page. Color is only ever an accent (a band at the top, a thin strip down the
+ * spine side, a small chip naming the kind, a tinted box): pages stay cream and white, text stays dark ink, and
+ * every kind is also named in words, so the book reads the same printed in black and white.
+ */
+export const KINDS = {
+  journal: { label: 'Journal entry', tint: '#DDEADF', accent: '#7FA98A' },
+  quick: { label: 'Quick entry', tint: '#F5EAC6', accent: '#D6BC6A' },
+  talk: { label: 'From your talk', tint: '#F8E3D8', accent: '#E0A98E' },
+  dream: { label: 'Dream', tint: '#E6E0F1', accent: '#A99CC9' },
+  nightmare: { label: 'Nightmare', tint: '#DCC8D8', accent: '#86627F' },
+  health: { label: 'Health journey', tint: '#F0E2D7', accent: '#BC8F74' },
+} as const;
+export type Kind = keyof typeof KINDS;
+
+/** The parts a book can have, in book order: the entries (one date-ordered flow), the health journey, The End. */
+type Part = 'flow' | 'health' | 'end';
+const HEALTH_TITLE = 'My health journey';
 
 /**
- * Where things start in the body (index into the body's pages), for the contents: a part, a month inside a part,
- * or one entry. `fresh` is false when it starts partway down a page another month shares (quick entries).
+ * Where things start in the body (index into the body's pages), for the contents: a part, a month, or one entry.
+ * `fresh` is false when it starts partway down a page (quick entries share pages).
  */
-type Mark = { part: Part; level: 0 | 1 | 2; label: string; detail: string; bodyIndex: number; fresh: boolean; date?: string };
+type Mark = { part: Part; level: 0 | 1 | 2; label: string; detail: string; bodyIndex: number; fresh: boolean; kind?: Kind };
 
 /** A dream is a "Nightmare" when its own words say so; otherwise a "Dream". (Dreams have no field for this.) */
 export const dreamKind = (e: JournalEntry) =>
@@ -183,7 +193,7 @@ export function healthStats(days: HealthDay[]) {
     calories: { avg: avg(calories), days: calories.length },
     protein: { avg: avg(protein), days: protein.length },
     addedSugar: { avg: avg(added), days: added.length },
-    steps: { total: steps.reduce((a, b) => a + b, 0), days: steps.length },
+    steps: { avg: avg(steps), days: steps.length },
     gym: days.filter((d) => /\bgym\b/i.test(d.exercise)).length,
     dance: days.filter((d) => /\bdanc/i.test(d.exercise)).length,
     stretch: days.filter((d) => d.stretch).length,
@@ -232,13 +242,17 @@ function layoutBody(measure: Measure, input: BookInput): { pages: BookPage[]; ma
   let y = TOP;
   /** The small line at the top of a page something runs onto ("Nov 3 · continued", "Quick entries"). */
   let continued = '';
+  /** The kind of the page being written (its band and spine color); null for The End. */
+  let kind: Kind | null = null;
+  const pageKinds: (Kind | null)[] = [];
   const startPage = () => {
     page = { items: [] };
     pages.push(page);
+    pageKinds.push(kind);
     y = TOP;
   };
-  const mark = (part: Part, level: Mark['level'], label: string, detail = '', date?: string) =>
-    marks.push({ part, level, label, detail, bodyIndex: pages.length - 1, fresh: y <= TOP + 30, date });
+  const mark = (part: Part, level: Mark['level'], label: string, detail = '', k?: Kind) =>
+    marks.push({ part, level, label, detail, bodyIndex: pages.length - 1, fresh: y <= TOP + 30, kind: k });
   const text = (t: string, x: number, size: number, color: string, bold = false) => page.items.push({ kind: 'text', x, y, text: t, size, bold, color });
   const center = (t: string, ty: number, size: number, color: string, bold = false) =>
     page.items.push({ kind: 'text', x: PAGE_W / 2 - measure(t, size, bold) / 2, y: ty, text: t, size, bold, color });
@@ -261,33 +275,38 @@ function layoutBody(measure: Measure, input: BookInput): { pages: BookPage[]; ma
       y += lh;
     }
   };
-  const pill = (label: string, x: number, fill: string, color: string) => {
-    const w = measure(label, 9.5, true) + 18;
-    page.items.push({ kind: 'rect', x, y, w, h: 19, r: 9.5, fill });
-    page.items.push({ kind: 'text', x: x + 9, y: y + 4.5, text: label, size: 9.5, bold: true, color });
+  /** A small chip naming something, in a kind's tint, with dark text. Returns its width. */
+  const chip = (label: string, x: number, fill: string, size = 9.5) => {
+    const w = measure(label, size, true) + 18;
+    page.items.push({ kind: 'rect', x, y, w, h: size * 2, r: size, fill });
+    page.items.push({ kind: 'text', x: x + 9, y: y + size * 0.47, text: label, size, bold: true, color: COLORS.ink });
     return w;
   };
-  /** A divider page: a sage bar, a big title, and small lines under it. */
-  const divider = (title: string, sub: string, line: string) => {
+  /** A divider page in the tint of what it introduces: a short bar, a big title, and small lines under it. */
+  const divider = (title: string, sub: string, line: string, k: Kind) => {
     continued = '';
+    kind = k;
     startPage();
-    page.items.push({ kind: 'rect', x: PAGE_W / 2 - 22, y: 218, w: 44, h: 4, r: 2, fill: COLORS.green500 });
+    page.items.push({ kind: 'rect', x: PAGE_W / 2 - 22, y: 218, w: 44, h: 4, r: 2, fill: KINDS[k].accent });
     let ty = 238;
     for (const t of wrapAll(measure, title, WIDTH - 20, 30, true)) {
       center(t, ty, 30, COLORS.ink, true);
       ty += 38;
     }
     if (sub) center(sub, ty + 4, 14, COLORS.inkSoft, true);
-    if (line) center(line, ty + 34, 11, COLORS.green700);
-  };
-  const byMonth = (list: JournalEntry[]) => {
-    const months: { key: string; entries: JournalEntry[] }[] = [];
-    for (const e of list) {
-      const k = monthKey(e.date);
-      if (months.at(-1)?.key !== k) months.push({ key: k, entries: [] });
-      months.at(-1)!.entries.push(e);
+    // The counts, wrapped only between their parts.
+    let ly = ty + 34;
+    const parts = line.split(' · ');
+    const rows: string[] = [];
+    for (const part of parts) {
+      const joined = rows.length ? `${rows.at(-1)} · ${part}` : part;
+      if (rows.length && measure(joined, 11) <= WIDTH - 20) rows[rows.length - 1] = joined;
+      else rows.push(part);
     }
-    return months;
+    for (const r of line ? rows : []) {
+      center(r, ly, 11, COLORS.ink);
+      ly += 16;
+    }
   };
   const monthLabel = (key: string) => {
     const [yy, mm] = key.split('-').map(Number);
@@ -295,18 +314,18 @@ function layoutBody(measure: Measure, input: BookInput): { pages: BookPage[]; ma
   };
   const periodLine = input.period.shape === 'all' ? 'All time' : input.period.label;
 
-  /** One entry on its own page(s): date, an optional label pill, title or mood, the words, its talk summaries. */
-  const fullEntry = (entry: JournalEntry, onStart: () => void, label?: { text: string; fill: string; color: string }) => {
+  /** One entry on its own page(s): date, a chip naming its kind (and mood), title, the words, its talk summaries. */
+  const fullEntry = (entry: JournalEntry, k: Kind, onStart: () => void) => {
     continued = '';
+    kind = k;
     startPage();
     onStart();
     continued = `${shortDay(entry.date)} · continued`;
     text(dayLabel(entry.date), L, 9.5, COLORS.inkSoft, true);
     y += 20;
-    if (label || (entry.type === 'quick' && entry.mood)) {
-      let x = L;
-      if (label) x += pill(label.text, x, label.fill, label.color) + 6;
-      if (entry.type === 'quick' && entry.mood) pill(entry.mood, x, COLORS.green100, COLORS.green700);
+    {
+      let x = L + chip(KINDS[k].label, L, KINDS[k].tint) + 6;
+      if (entry.type === 'quick' && entry.mood) x += chip(entry.mood, x, COLORS.sand);
       y += 31;
     }
     if (entry.type === 'talk' && entry.title) {
@@ -331,7 +350,7 @@ function layoutBody(measure: Measure, input: BookInput): { pages: BookPage[]; ma
         for (const p of entry.positives) {
           const wrapped = wrapAll(measure, p, WIDTH - 14, 11);
           room(16.5);
-          text('•', L, 11, COLORS.green500, true);
+          text('•', L, 11, COLORS.inkSoft, true);
           lines(wrapped, 11, 16.5, COLORS.ink, false, L + 14);
         }
         y += 10;
@@ -341,12 +360,13 @@ function layoutBody(measure: Measure, input: BookInput): { pages: BookPage[]; ma
     } else if (entry.body) {
       body(null, wrapAll(measure, entry.body, WIDTH, 11));
     }
-    // "From your talk": each saved summary in a quiet sage box, newest first as on the entry.
+    // "From your talk": each saved summary in a soft blush box, newest first as on the entry.
     const summaries = entry.type === 'talk' ? [...talkSummariesOf(entry)].reverse() : [];
     if (summaries.length) {
       room(70);
       y += 4;
-      text('From your talk', L, 10, COLORS.green700, true);
+      page.items.push({ kind: 'rect', x: L, y: y + 2, w: 8, h: 8, r: 4, fill: KINDS.talk.accent });
+      text('From your talk', L + 14, 10, COLORS.ink, true);
       y += 18;
       for (const s of summaries) {
         const pad = 11;
@@ -354,14 +374,14 @@ function layoutBody(measure: Measure, input: BookInput): { pages: BookPage[]; ma
         const dateLine = formatLongDay(toLocalDay(s.createdAt));
         const content = wrapAll(measure, s.text, inner, 10.5);
         room(pad * 2 + 14 + 15.5 * Math.min(2, content.length));
-        let box: Extract<BookItem, { kind: 'rect' }> = { kind: 'rect', x: L, y, w: WIDTH, h: 0, r: 12, fill: COLORS.tintSage };
+        let box: Extract<BookItem, { kind: 'rect' }> = { kind: 'rect', x: L, y, w: WIDTH, h: 0, r: 12, fill: KINDS.talk.tint };
         page.items.push(box);
         const closeBox = () => {
           box.h = y - box.y + pad - 4;
         };
         // A summary running onto the next page continues in a new box there (drawn before its text).
         const openBox = () => {
-          box = { kind: 'rect', x: L, y: y - pad + 2, w: WIDTH, h: 0, r: 12, fill: COLORS.tintSage };
+          box = { kind: 'rect', x: L, y: y - pad + 2, w: WIDTH, h: 0, r: 12, fill: KINDS.talk.tint };
           page.items.push(box);
         };
         y += pad;
@@ -377,94 +397,100 @@ function layoutBody(measure: Measure, input: BookInput): { pages: BookPage[]; ma
     }
   };
 
-  /* ---------- Journal entries: a divider page per month, then each entry ---------- */
-  let firstJournal = true;
-  for (const m of byMonth(input.journal)) {
+  /* ---------- The entries: one flow in date order, like a diary ---------- */
+  // Journal entries, quick entries and dreams and nightmares (whichever are ticked) mixed by day, then by when
+  // each was written. Each keeps its own style: journal entries and dreams start a page each; quick entries are
+  // lighter and share pages. A divider page opens each month, in the tint of what the month mostly holds.
+  type Item = { entry: JournalEntry; kind: Kind };
+  const flow: Item[] = [
+    ...input.journal.map((entry) => ({ entry, kind: 'journal' as Kind })),
+    ...input.quick.map((entry) => ({ entry, kind: 'quick' as Kind })),
+    ...input.dreams.map((entry) => ({ entry, kind: (dreamKind(entry) === 'Nightmare' ? 'nightmare' : 'dream') as Kind })),
+  ].sort((p, q) => p.entry.date.localeCompare(q.entry.date) || (p.entry.createdAt ?? '').localeCompare(q.entry.createdAt ?? ''));
+  const months: { key: string; items: Item[] }[] = [];
+  for (const it of flow) {
+    const k = monthKey(it.entry.date);
+    if (months.at(-1)?.key !== k) months.push({ key: k, items: [] });
+    months.at(-1)!.items.push(it);
+  }
+  const countLine = (items: Item[]) => {
+    const n = (k: Kind) => items.filter((i) => i.kind === k).length;
+    return [
+      n('journal') ? plural(n('journal'), 'journal entry', 'journal entries') : '',
+      n('quick') ? plural(n('quick'), 'quick entry', 'quick entries') : '',
+      n('dream') ? plural(n('dream'), 'dream') : '',
+      n('nightmare') ? plural(n('nightmare'), 'nightmare') : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  };
+  /** What a month mostly holds (dreams and nightmares count together; the darker one only when it leads). */
+  const monthKind = (items: Item[]): Kind => {
+    const n = (k: Kind) => items.filter((i) => i.kind === k).length;
+    const dreams = n('dream') + n('nightmare');
+    const best = Math.max(n('journal'), n('quick'), dreams);
+    if (n('journal') === best) return 'journal';
+    if (dreams === best) return n('nightmare') > n('dream') ? 'nightmare' : 'dream';
+    return 'quick';
+  };
+
+  if (flow.length) mark('flow', 0, 'Entries', plural(flow.length, 'entry', 'entries'));
+  for (const m of months) {
     const [yy, mm] = m.key.split('-').map(Number);
-    const talks = talkCount(m.entries);
-    divider(monthName(yy, mm - 1), String(yy), `${plural(m.entries.length, 'entry', 'entries')}${talks ? ` · ${plural(talks, 'talk')}` : ''}`);
-    if (firstJournal) mark('journal', 0, PART_TITLE.journal, plural(input.journal.length, 'entry', 'entries'));
-    firstJournal = false;
-    mark('journal', 1, monthLabel(m.key), plural(m.entries.length, 'entry', 'entries'));
-    for (const entry of m.entries) {
-      fullEntry(entry, () => mark('journal', 2, `${shortDay(entry.date)} · ${entry.type === 'talk' ? entry.title || 'Untitled' : 'Quick entry'}`, '', entry.date));
-    }
-  }
-
-  /* ---------- Quick entries: lighter, several to a page, in date order ---------- */
-  if (input.quick.length) {
-    divider(PART_TITLE.quick, periodLine, plural(input.quick.length, 'quick entry', 'quick entries'));
-    mark('quick', 0, PART_TITLE.quick, plural(input.quick.length, 'entry', 'entries'));
-    startPage();
-    continued = PART_TITLE.quick;
-    text(PART_TITLE.quick, L, 8.5, COLORS.inkFaint, true);
-    y += 22;
-    for (const m of byMonth(input.quick)) {
-      // A small month heading (not a page of its own), kept with at least the first entry under it.
-      if (input.period.shape !== 'month') {
-        room(90);
-        mark('quick', 1, monthLabel(m.key), plural(m.entries.length, 'entry', 'entries'));
-        text(monthLabel(m.key), L, 12.5, COLORS.green700, true);
-        y += 26;
+    divider(monthName(yy, mm - 1), String(yy), countLine(m.items), monthKind(m.items));
+    mark('flow', 1, monthLabel(m.key), plural(m.items.length, 'entry', 'entries'));
+    let onQuickPage = false;
+    for (const it of m.items) {
+      const e = it.entry;
+      if (it.kind !== 'quick' || e.type !== 'quick') {
+        onQuickPage = false;
+        const title = e.type === 'talk' && e.title ? e.title : '';
+        const label =
+          it.kind === 'journal'
+            ? `${shortDay(e.date)} · ${e.type === 'talk' ? title || 'Untitled' : 'Quick entry'}`
+            : `${shortDay(e.date)} · ${KINDS[it.kind].label}${title ? `: ${title}` : ''}`;
+        fullEntry(e, it.kind, () => mark('flow', 2, label, '', it.kind));
+        continue;
       }
-      for (const e of m.entries) {
-        if (e.type !== 'quick') continue;
-        const note = e.note ? wrapAll(measure, e.note, WIDTH, 10.5) : [];
-        const positives = e.positives.map((p) => wrapAll(measure, p, WIDTH - 13, 10.5));
-        const intention = e.intention ? wrapAll(measure, e.intention, WIDTH, 10.5) : [];
-        const height =
-          24 + note.length * 15.5 + positives.flat().length * 15.5 + (positives.length ? 4 : 0) + (intention.length ? 14 + intention.length * 15.5 : 0) + 22;
-        // Kept whole on one page when it fits on one; a very long one flows on.
-        if (height <= BOTTOM - TOP - 22) room(height);
-        else room(60);
-        mark('quick', 2, `${shortDay(e.date)} · Quick entry${e.mood ? ` · ${e.mood}` : ''}`, '', e.date);
-        text(dayLabel(e.date), L, 9.5, COLORS.inkSoft, true);
-        if (e.mood) {
-          const w = measure(e.mood, 9, true) + 16;
-          page.items.push({ kind: 'rect', x: R - w, y: y - 3.5, w, h: 17, r: 8.5, fill: COLORS.green100 });
-          page.items.push({ kind: 'text', x: R - w + 8, y: y + 0.5, text: e.mood, size: 9, bold: true, color: COLORS.green700 });
+      // A quick entry: on a shared, lighter page (a new one after a full-page entry or a divider).
+      const note = e.note ? wrapAll(measure, e.note, WIDTH, 10.5) : [];
+      const positives = e.positives.map((p) => wrapAll(measure, p, WIDTH - 13, 10.5));
+      const intention = e.intention ? wrapAll(measure, e.intention, WIDTH, 10.5) : [];
+      const height = 26 + note.length * 15.5 + positives.flat().length * 15.5 + (positives.length ? 4 : 0) + (intention.length ? 14 + intention.length * 15.5 : 0) + 22;
+      kind = 'quick';
+      if (!onQuickPage) {
+        continued = 'Quick entries · continued';
+        startPage();
+        onQuickPage = true;
+      } else if (height <= BOTTOM - TOP - 22) room(height); // kept whole on one page when it fits on one
+      else room(60);
+      continued = 'Quick entries · continued';
+      mark('flow', 2, `${shortDay(e.date)} · Quick entry${e.mood ? ` · ${e.mood}` : ''}`, '', 'quick');
+      text(dayLabel(e.date), L, 9.5, COLORS.inkSoft, true);
+      // "Quick entry · Calm" on the right: the kind in words, and the mood.
+      const tag = `Quick entry${e.mood ? ` · ${e.mood}` : ''}`;
+      const w = measure(tag, 9, true) + 16;
+      page.items.push({ kind: 'rect', x: R - w, y: y - 3.5, w, h: 17, r: 8.5, fill: KINDS.quick.tint });
+      page.items.push({ kind: 'text', x: R - w + 8, y: y + 0.5, text: tag, size: 9, bold: true, color: COLORS.ink });
+      y += 24;
+      lines(note, 10.5, 15.5, COLORS.ink);
+      if (positives.length) {
+        for (const p of positives) {
+          room(15.5);
+          text('•', L, 10.5, COLORS.inkSoft, true);
+          lines(p, 10.5, 15.5, COLORS.ink, false, L + 13);
         }
-        y += 24;
-        lines(note, 10.5, 15.5, COLORS.ink);
-        if (positives.length) {
-          for (const p of positives) {
-            room(15.5);
-            text('•', L, 10.5, COLORS.green500, true);
-            lines(p, 10.5, 15.5, COLORS.ink, false, L + 13);
-          }
-          y += 4;
-        }
-        if (intention.length) {
-          room(30);
-          text("Tomorrow's intention", L, 8, COLORS.inkSoft, true);
-          y += 14;
-          lines(intention, 10.5, 15.5, COLORS.ink);
-        }
-        y += 8;
-        page.items.push({ kind: 'rect', x: L, y, w: WIDTH, h: 0.8, r: 0, fill: COLORS.sand });
+        y += 4;
+      }
+      if (intention.length) {
+        room(30);
+        text("Tomorrow's intention", L, 8, COLORS.inkSoft, true);
         y += 14;
+        lines(intention, 10.5, 15.5, COLORS.ink);
       }
-    }
-  }
-
-  /* ---------- Dreams and nightmares: a chapter of their own, each on a new page ---------- */
-  if (input.dreams.length) {
-    const nightmares = input.dreams.filter((d) => dreamKind(d) === 'Nightmare').length;
-    const dreams = input.dreams.length - nightmares;
-    const counts = [dreams ? plural(dreams, 'dream') : '', nightmares ? plural(nightmares, 'nightmare') : ''].filter(Boolean).join(' · ');
-    divider(PART_TITLE.dreams, periodLine, counts);
-    mark('dreams', 0, PART_TITLE.dreams, plural(input.dreams.length, 'entry', 'entries'));
-    for (const m of byMonth(input.dreams)) {
-      let first = true;
-      for (const d of m.entries) {
-        const kind = dreamKind(d);
-        const onStart = () => {
-          if (first && input.period.shape !== 'month') mark('dreams', 1, monthLabel(m.key), plural(m.entries.length, 'entry', 'entries'));
-          first = false;
-          mark('dreams', 2, `${shortDay(d.date)} · ${kind}${d.type === 'talk' && d.title ? `: ${d.title}` : ''}`, '', d.date);
-        };
-        fullEntry(d, onStart, kind === 'Nightmare' ? { text: kind, fill: COLORS.sand, color: COLORS.ink } : { text: kind, fill: COLORS.tintSage, color: COLORS.green700 });
-      }
+      y += 8;
+      page.items.push({ kind: 'rect', x: L, y, w: WIDTH, h: 0.8, r: 0, fill: COLORS.sand });
+      y += 14;
     }
   }
 
@@ -472,11 +498,13 @@ function layoutBody(measure: Measure, input: BookInput): { pages: BookPage[]; ma
   if (input.health && input.health.days.length) {
     const { days, calorieTarget } = input.health;
     const st = healthStats(days);
-    divider(PART_TITLE.health, periodLine, `${plural(st.days, 'day')} logged`);
-    mark('health', 0, PART_TITLE.health, '');
+    divider(HEALTH_TITLE, periodLine, `${plural(st.days, 'day')} logged`, 'health');
+    mark('health', 0, HEALTH_TITLE, '', 'health');
     continued = '';
     startPage();
-    text(PART_TITLE.health, L, 17, COLORS.ink, true);
+    chip(KINDS.health.label, L, KINDS.health.tint);
+    y += 30;
+    text(HEALTH_TITLE, L, 17, COLORS.ink, true);
     y += 24;
     text(`${periodLine} · over ${plural(st.days, 'day')} logged`, L, 9.5, COLORS.inkSoft, true);
     y += 24;
@@ -492,32 +520,32 @@ function layoutBody(measure: Measure, input: BookInput): { pages: BookPage[]; ma
       },
       { label: 'Average protein', value: st.protein.avg === null ? 'Not logged' : `${fmt(st.protein.avg)} g`, sub: st.protein.days ? over(st.protein.days) : '' },
       { label: 'Average added sugar', value: st.addedSugar.avg === null ? 'Not logged' : `${fmt(st.addedSugar.avg)} g`, sub: st.addedSugar.days ? over(st.addedSugar.days) : '' },
-      { label: 'Total steps', value: st.steps.days ? fmt(st.steps.total) : 'Not logged', sub: st.steps.days ? over(st.steps.days) : '' },
+      { label: 'Average steps', value: st.steps.avg === null ? 'Not logged' : fmt(st.steps.avg), sub: st.steps.days ? over(st.steps.days) : '' },
       { label: 'Gym days', value: fmt(st.gym), sub: '' },
       { label: 'Dance days', value: fmt(st.dance), sub: '' },
       { label: 'Stretch days', value: fmt(st.stretch), sub: '' },
     ];
-    const gap = 8;
+    const gap = 7;
     const tw = (WIDTH - gap) / 2;
-    const th = 50;
+    const th = 46;
     tiles.forEach((t, i) => {
       const x = L + (i % 2) * (tw + gap);
       const ty = y + Math.floor(i / 2) * (th + gap);
-      page.items.push({ kind: 'rect', x, y: ty, w: tw, h: th, r: 12, fill: COLORS.tintSage });
+      page.items.push({ kind: 'rect', x, y: ty, w: tw, h: th, r: 12, fill: KINDS.health.tint });
       page.items.push({ kind: 'text', x: x + 11, y: ty + 8, text: t.label, size: 8.5, bold: true, color: COLORS.inkSoft });
       const small = t.value === 'Not logged';
-      page.items.push({ kind: 'text', x: x + 11, y: ty + (small ? 22 : 20), text: t.value, size: small ? 11 : 15, bold: true, color: small ? COLORS.inkSoft : COLORS.ink });
+      page.items.push({ kind: 'text', x: x + 11, y: ty + (small ? 20 : 18), text: t.value, size: small ? 11 : 15, bold: true, color: small ? COLORS.inkSoft : COLORS.ink });
       if (t.sub) {
         let sub = t.sub;
         while (measure(sub, 7.5) > tw - 22 && sub.length > 4) sub = `${sub.slice(0, -2).trimEnd()}…`;
-        page.items.push({ kind: 'text', x: x + 11, y: ty + 37, text: sub, size: 7.5, color: COLORS.inkSoft });
+        page.items.push({ kind: 'text', x: x + 11, y: ty + 34, text: sub, size: 7.5, color: COLORS.inkSoft });
       }
     });
     y += Math.ceil(tiles.length / 2) * (th + gap) + 14;
 
     // The calories curve: a sage line, a dashed line at the target, gaps where nothing was logged.
     const { points, weekly } = caloriePoints(input, days);
-    text(weekly ? 'Calories, weekly averages' : 'Calories each day', L, 10, COLORS.green700, true);
+    text(weekly ? 'Calories, weekly averages' : 'Calories each day', L, 10, COLORS.ink, true);
     y += 18;
     const values = points.map((p) => p.value).filter((v): v is number => v !== null);
     if (!values.length) {
@@ -525,7 +553,7 @@ function layoutBody(measure: Measure, input: BookInput): { pages: BookPage[]; ma
       y += 20;
     } else {
       const top = y + 4;
-      const ch = 118;
+      const ch = 104;
       const left = L + 34;
       const right = R - 4;
       const step = 500;
@@ -586,11 +614,21 @@ function layoutBody(measure: Measure, input: BookInput): { pages: BookPage[]; ma
 
   // The End.
   continued = '';
+  kind = null;
   startPage();
   mark('end', 0, '', '');
   center('The End', 250, 30, COLORS.ink, true);
   page.items.push({ kind: 'rect', x: PAGE_W / 2 - 22, y: 296, w: 44, h: 4, r: 2, fill: COLORS.green500 });
   center(input.period.shape === 'all' ? 'Everything you wrote in Thrive, so far.' : `Your ${input.period.label} in Thrive.`, 316, 11, COLORS.inkSoft);
+  // Each page's accents, drawn first so everything sits on top: a band across the top, a strip down the spine side.
+  pages.forEach((p, i) => {
+    const k = pageKinds[i];
+    if (!k) return;
+    p.items.unshift(
+      { kind: 'rect', x: L, y: 30, w: WIDTH, h: 5, r: 2.5, fill: KINDS[k].accent },
+      { kind: 'rect', x: PANEL + 9, y: TOP, w: 3.5, h: BOTTOM - TOP, r: 1.75, fill: KINDS[k].accent },
+    );
+  });
   return { pages, marks };
 }
 
@@ -603,12 +641,11 @@ function toLocalDay(iso: string): string {
 
 /* ------------------------------------------------ contents ------------------------------------------------ */
 
-type Row = { label: string; detail: string; pages: string; toPage: number; heading?: boolean };
+type Row = { label: string; detail: string; pages: string; toPage: number; heading?: boolean; kind?: Kind };
 
 /**
- * The contents rows. Each part that's in the book gets a heading row (with its pages) when the book has more than
- * one part, then: a month book lists each entry; a year or all-time book lists each month. The health journey is
- * one row. "The End" is never a row, and no range runs into it.
+ * The contents rows. A month book lists each entry (with its color dot); a year or all-time book lists each
+ * month. The health journey is one heading row at the end. "The End" is never a row, and no range runs into it.
  */
 function contentsRows(input: BookInput, marks: Mark[], firstBody: number): Row[] {
   const startOf = (m: Mark) => firstBody + m.bodyIndex; // 0-based page index
@@ -622,21 +659,23 @@ function contentsRows(input: BookInput, marks: Mark[], firstBody: number): Row[]
     const end = next ? Math.max(start, startOf(next) - (next.fresh ? 1 : 0)) : start;
     return end > start ? `${start + 1}–${end + 1}` : String(start + 1);
   };
-  const parts = marks.filter((m) => m.level === 0 && m.part !== 'end');
-  const several = parts.length > 1;
   const rows: Row[] = [];
   marks.forEach((m, i) => {
     if (m.part === 'end') return;
-    if (m.level === 0) {
-      if (several || m.part === 'health') rows.push({ label: m.label, detail: m.part === 'health' ? '' : m.detail, pages: range(i), toPage: startOf(m), heading: true });
+    if (m.part === 'health') {
+      if (m.level === 0) rows.push({ label: m.label, detail: '', pages: range(i), toPage: startOf(m), heading: true, kind: 'health' });
       return;
     }
     const wanted = input.period.shape === 'month' ? 2 : 1;
     if (m.level !== wanted) return;
-    rows.push({ label: m.label, detail: m.detail, pages: m.level === 2 ? String(startOf(m) + 1) : range(i), toPage: startOf(m) });
+    rows.push({ label: m.label, detail: m.detail, pages: m.level === 2 ? String(startOf(m) + 1) : range(i), toPage: startOf(m), kind: m.kind });
   });
   return rows;
 }
+
+/** "What the colors mean": one line per kind with its dot, in two columns. */
+const LEGEND: Kind[] = ['journal', 'quick', 'talk', 'dream', 'nightmare', 'health'];
+const LEGEND_H = 92;
 
 function layoutContents(measure: Measure, rows: Row[]): BookPage[] {
   const pages: BookPage[] = [];
@@ -649,6 +688,17 @@ function layoutContents(measure: Measure, rows: Row[]): BookPage[] {
     const title = first ? 'Contents' : 'Contents, continued';
     page.items.push({ kind: 'text', x: L, y, text: title, size: first ? 22 : 12, bold: true, color: COLORS.ink });
     y += first ? 42 : 28;
+    if (!first) return;
+    // The color key, in a quiet box under the title.
+    page.items.push({ kind: 'rect', x: L, y, w: WIDTH, h: LEGEND_H - 14, r: 12, fill: COLORS.cream });
+    page.items.push({ kind: 'text', x: L + 12, y: y + 10, text: 'What the colors mean', size: 9, bold: true, color: COLORS.inkSoft });
+    LEGEND.forEach((k, i) => {
+      const x = L + 12 + (i % 2) * (WIDTH / 2);
+      const ly = y + 30 + Math.floor(i / 2) * 15;
+      page.items.push({ kind: 'rect', x, y: ly + 1, w: 8, h: 8, r: 4, fill: KINDS[k].accent });
+      page.items.push({ kind: 'text', x: x + 14, y: ly, text: KINDS[k].label, size: 9.5, color: COLORS.ink });
+    });
+    y += LEGEND_H;
   };
   start(true);
   rows.forEach((row, i) => {
@@ -657,15 +707,16 @@ function layoutContents(measure: Measure, rows: Row[]): BookPage[] {
     const keep = row.heading && rows[i + 1] && !rows[i + 1].heading ? 26 : 0;
     if (y + h + keep > BOTTOM) start(false);
     const size = row.heading ? 12 : 11;
-    const color = row.heading ? COLORS.green700 : COLORS.ink;
     const ty = y + (row.heading ? 8 : 5);
+    const dot = row.kind ? 14 : 0;
+    if (row.kind) page.items.push({ kind: 'rect', x: L, y: ty + size / 2 - 3.5, w: 7, h: 7, r: 3.5, fill: KINDS[row.kind].accent });
     const pagesW = row.pages ? measure(row.pages, 10.5, true) : 0;
     const detailW = row.detail ? measure(row.detail, 9.5) + 10 : 0;
     // A long label is shortened so the page number always shows.
     let label = row.label;
-    while (measure(label, size, row.heading) > WIDTH - pagesW - detailW - 18 && label.length > 4) label = `${label.slice(0, -2).trimEnd()}…`;
-    page.items.push({ kind: 'text', x: L, y: ty, text: label, size, bold: row.heading, color });
-    if (row.detail) page.items.push({ kind: 'text', x: L + measure(label, size, row.heading) + 10, y: ty + 1.5, text: row.detail, size: 9.5, color: COLORS.inkSoft });
+    while (measure(label, size, row.heading) > WIDTH - dot - pagesW - detailW - 18 && label.length > 4) label = `${label.slice(0, -2).trimEnd()}…`;
+    page.items.push({ kind: 'text', x: L + dot, y: ty, text: label, size, bold: row.heading, color: COLORS.ink });
+    if (row.detail) page.items.push({ kind: 'text', x: L + dot + measure(label, size, row.heading) + 10, y: ty + 1.5, text: row.detail, size: 9.5, color: COLORS.inkSoft });
     if (row.pages) page.items.push({ kind: 'text', x: R - pagesW, y: ty + (row.heading ? 1 : 0), text: row.pages, size: 10.5, bold: true, color: COLORS.green700 });
     if (!row.heading) page.items.push({ kind: 'rect', x: L, y: y + h - 2, w: WIDTH, h: 0.8, r: 0, fill: COLORS.sand });
     page.items.push({ kind: 'link', x: L - 6, y: y + (row.heading ? 4 : 0), w: WIDTH + 12, h: row.heading ? h - 4 : h, toPage: row.toPage });
@@ -708,11 +759,13 @@ function layoutCover(measure: Measure, input: BookInput, total: number): BookPag
   center(range, cy, 10.5, COLORS.ink);
   cy += 20;
   // What's inside, only what was ticked: "12 journal entries · 30 quick entries · 4 dreams · 64 pages".
-  const dreamCount = input.dreams.length;
+  const nightmares = input.dreams.filter((d) => dreamKind(d) === 'Nightmare').length;
+  const dreamCount = input.dreams.length - nightmares;
   const parts = [
     input.journal.length ? plural(input.journal.length, 'journal entry', 'journal entries') : '',
     input.quick.length ? plural(input.quick.length, 'quick entry', 'quick entries') : '',
     dreamCount ? plural(dreamCount, 'dream') : '',
+    nightmares ? plural(nightmares, 'nightmare') : '',
     input.health?.days.length ? 'health journey' : '',
     plural(total, 'page'),
   ].filter(Boolean);
