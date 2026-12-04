@@ -184,6 +184,8 @@ function FoodNameInput({ id, value, onChange, onPick, foods, autoFocus }: { id: 
         placeholder="e.g. Oatmeal with banana"
         autoFocus={autoFocus}
         autoComplete="off"
+        name={`${id}-food`}
+        autoCorrect="off"
         role="combobox"
         aria-autocomplete="list"
         aria-expanded={visible}
@@ -254,7 +256,7 @@ function FoodNumbers({ value, onChange }: { value: FoodText; onChange: (next: Fo
     <label className="field">
       <span>{label}</span>
       <span className="about-number">
-        <input className="input" inputMode={numeric ? 'numeric' : 'decimal'} value={value[key]} placeholder="—" onChange={(e) => onChange({ ...value, [key]: e.target.value })} />
+        <input className="input" autoComplete="off" inputMode={numeric ? 'numeric' : 'decimal'} value={value[key]} placeholder="—" onChange={(e) => onChange({ ...value, [key]: e.target.value })} />
         <span className="about-unit" aria-hidden="true">
           {unit}
         </span>
@@ -303,7 +305,7 @@ function EditFood({ date, food, onDone, foods }: { date: string; food: FoodLog; 
   }
 
   return (
-    <form className="food-form food-edit" onSubmit={(e) => void save(e)} noValidate aria-label={`Edit ${food.name || 'this food'}`}>
+    <form className="food-form food-edit" onSubmit={(e) => void save(e)} noValidate autoComplete="off" aria-label={`Edit ${food.name || 'this food'}`}>
       <div className="field">
         <label htmlFor={`food-edit-${food.id}`}>Food</label>
         <FoodNameInput
@@ -439,11 +441,11 @@ function FoodCard({ date, foods }: { date: string; foods: FoodLog[] }) {
         </ul>
       )}
       {adding ? (
-        <form className="food-form" onSubmit={(e) => void add(e)} noValidate>
+        <form className="food-form" onSubmit={(e) => void add(e)} noValidate autoComplete="off">
           <div className="field">
-            <label htmlFor="sprout-food-name">Food</label>
+            <label htmlFor="sprout-food-title">Food</label>
             <FoodNameInput
-              id="sprout-food-name"
+              id="sprout-food-title"
               value={name}
               onChange={setName}
               foods={suggestions}
@@ -463,28 +465,28 @@ function FoodCard({ date, foods }: { date: string; foods: FoodLog[] }) {
             <label className="field">
               <span>Calories</span>
               <span className="about-number">
-                <input className="input" inputMode="numeric" value={kcal} placeholder="—" onChange={(e) => (setKcal(e.target.value), setError(null), setFromEstimate(false))} />
+                <input className="input" autoComplete="off" inputMode="numeric" value={kcal} placeholder="—" onChange={(e) => (setKcal(e.target.value), setError(null), setFromEstimate(false))} />
                 <span className="about-unit" aria-hidden="true">kcal</span>
               </span>
             </label>
             <label className="field">
               <span>Protein</span>
               <span className="about-number">
-                <input className="input" inputMode="decimal" value={protein} placeholder="—" onChange={(e) => (setProtein(e.target.value), setError(null), setFromEstimate(false))} />
+                <input className="input" autoComplete="off" inputMode="decimal" value={protein} placeholder="—" onChange={(e) => (setProtein(e.target.value), setError(null), setFromEstimate(false))} />
                 <span className="about-unit" aria-hidden="true">g</span>
               </span>
             </label>
             <label className="field">
               <span>Total sugar</span>
               <span className="about-number">
-                <input className="input" inputMode="decimal" value={sugar} placeholder="—" onChange={(e) => (setSugar(e.target.value), setError(null), setFromEstimate(false))} />
+                <input className="input" autoComplete="off" inputMode="decimal" value={sugar} placeholder="—" onChange={(e) => (setSugar(e.target.value), setError(null), setFromEstimate(false))} />
                 <span className="about-unit" aria-hidden="true">g</span>
               </span>
             </label>
             <label className="field">
               <span>Added sugar</span>
               <span className="about-number">
-                <input className="input" inputMode="decimal" value={added} placeholder="—" onChange={(e) => (setAdded(e.target.value), setError(null), setFromEstimate(false))} />
+                <input className="input" autoComplete="off" inputMode="decimal" value={added} placeholder="—" onChange={(e) => (setAdded(e.target.value), setError(null), setFromEstimate(false))} />
                 <span className="about-unit" aria-hidden="true">g</span>
               </span>
             </label>

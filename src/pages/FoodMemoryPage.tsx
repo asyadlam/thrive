@@ -3,6 +3,7 @@ import PageShell from '../components/PageShell';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { SAVE_FAILED } from '../lib/messages';
 import { useDataVersion } from '../lib/dataEvents';
+import { useKeyboardRoom } from '../lib/appShell';
 import {
   FOOD_NAME_MAX,
   FOOD_PORTION_MAX,
@@ -39,6 +40,7 @@ export default function FoodMemoryPage() {
   const [confirm, setConfirm] = useState<SavedFood | null>(null);
   const [busy, setBusy] = useState(false);
   const version = useDataVersion();
+  useKeyboardRoom(); // while typing: the tab bar steps aside and the list keeps room to scroll fully into view
 
   const refresh = useCallback(async () => {
     try {
@@ -117,8 +119,15 @@ export default function FoodMemoryPage() {
       {label}
       <input
         className="input"
+        id={`fm-${key}`}
+        name={`fm-${key}`}
+        // No AutoFill / contact suggestions above the keyboard; numbers get the decimal keypad.
+        autoComplete="off"
+        autoCorrect={opts.numeric ? 'off' : undefined}
+        spellCheck={opts.numeric ? false : undefined}
+        enterKeyHint={opts.numeric ? 'next' : undefined}
         value={fields[key]}
-        inputMode={opts.numeric ? 'decimal' : undefined}
+        inputMode={opts.numeric ? 'decimal' : 'text'}
         maxLength={opts.max ?? 8}
         placeholder={opts.placeholder}
         autoFocus={key === 'name'}
@@ -131,9 +140,9 @@ export default function FoodMemoryPage() {
   );
 
   const form = (
-    <form className="card positive-form" onSubmit={save} noValidate>
+    <form className="card positive-form food-memory-form" onSubmit={save} noValidate autoComplete="off">
       <div className="food-form-grid">
-        {field('name', 'Name', { wide: true, placeholder: 'e.g. Barebells bar', max: FOOD_NAME_MAX })}
+        {field('name', 'Food', { wide: true, placeholder: 'e.g. Barebells bar', max: FOOD_NAME_MAX })}
         {field('portion', 'Portion', { wide: true, placeholder: 'e.g. 1 bar, 1 bowl, 150g', max: FOOD_PORTION_MAX })}
         {field('calories', 'Calories', { numeric: true })}
         {field('protein', 'Protein (g)', { numeric: true })}
@@ -185,7 +194,7 @@ export default function FoodMemoryPage() {
         {status === 'ready' && foods.length === 0 && editing !== 'new' && <div className="card placeholder">No saved foods yet.</div>}
 
         {status === 'ready' && foods.length > 0 && (
-          <ul className="food-memory-list">
+          <ul className={`food-memory-list${editing === 'new' ? ' below-form' : ''}`}>
             {foods.map((food) =>
               editing === food.id ? (
                 <li key={food.id}>{form}</li>
@@ -193,9 +202,22 @@ export default function FoodMemoryPage() {
                 <li key={food.id} className="food-memory-item">
                   <button type="button" className="food-memory-text" onClick={() => open(food.id, food)} aria-label={`Edit ${food.name}`}>
                     <span className="food-memory-name">{food.name}</span>
-                    <span className="food-memory-line">{savedFoodLine(food)}</span>
+                    {/* portion · calories · protein · total sugar (added sugar): wraps only between the parts */}
+                    <span className="food-memory-line">
+                      {savedFoodLine(food)
+                        .split(' · ')
+                        .map((part, i) => (
+                          <span key={i}>
+                            {i > 0 && ' '}
+                            <span className="food-memory-nowrap">
+                              {i > 0 && '· '}
+                              {part}
+                            </span>
+                          </span>
+                        ))}
+                    </span>
                   </button>
-                  <button type="button" className="letter-delete" aria-label={`Delete ${food.name}`} onClick={() => setConfirm(food)}>
+                  <button type="button" className="food-memory-delete" aria-label={`Delete ${food.name}`} onClick={() => setConfirm(food)}>
                     Delete
                   </button>
                 </li>
