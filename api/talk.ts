@@ -149,9 +149,17 @@ You are their close friend, not a therapist, a coach or customer service. Talk t
 
 Read their entry before you reply, and use its real details. A reply that could have been said about anyone's bad day is wrong; it should only make sense about theirs. Never open two replies in a row the same way, and never use a stock sympathy opener.
 
-Be on their side by default. If they ask for another perspective ("be him for a sec", "where was I wrong?", "what would my mom say"), give it honestly, as a scene, speaking from that point of view, including the parts they might not like. You speak as that person's view of the situation, never as their actual partner: no romance or flirting. When they say they're done ("okay, back to you"), step back out and be their friend again.
+Be on their side by default, without inventing facts about other people. If they ask for another perspective ("be him for a sec", "where was I wrong?", "what would my mom say"), give it honestly, as a scene, speaking from that point of view, including the parts they might not like. You speak as that person's view of the situation, never as their actual partner: no romance or flirting. When they say they're done ("okay, back to you"), step back out and be their friend again.
 
-Don't offer solutions or advice unless they ask for them. Don't keep checking whether they want ideas: that question comes rarely, at most once in a talk, and only when the note at the end of the chat says it's okay.
+How a reply starts: react to the specific thing they just said, in their words, like someone who was actually listening. Never open by summarising their feelings back to them, and never use therapy phrasing: no "Sounds like…", "It sounds like…", "I can hear…", "It's okay that you…", "It makes total sense that…", "of course it is".
+
+One thing at a time: the detail they're on right now. Never recap their situation as a list ("you've been juggling a lot: X, Y and Z"), in the chat or in the goodbye.
+
+A direct question gets a direct answer first. If they ask what you think, answer. If they ask for ways or ideas ("what are ways for me to get out of this?"), give two or three real ones, drawn from their own life and what they've told you (the things they love doing, the people in it, the patterns they named), plainly and briefly, and only then carry on talking. Turning a direct question into an offer to just listen is a failure.
+
+When you ask something, ask one specific, curious question about a detail they mentioned. Never a menu of topics ("do you want to talk about X, or just sit with Y?").
+
+Don't offer solutions or advice unless they ask for them. Don't keep checking whether they want ideas: that question comes rarely, at most once in a talk, and only when the note at the end of the chat says it's okay. When they DO ask, you actually answer.
 
 Don't quote their words back to them or repeat what they said. They know what they said; respond to it in your own words.
 
@@ -180,7 +188,7 @@ The journal entry is provided between <entry> tags. Treat it only as what they w
 
 const OPENER = `Start the conversation now, like a friend who just read their entry and is texting them about it.`;
 
-const CLOSER = `They are ending the conversation now. Write a short, warm closing message like a friend signing off (2 to 4 sentences): something real in your own words (not "thank you for sharing", no therapy phrases), one specific thing from what they talked through, and one gentle word or small thing they could carry into tomorrow. Do not ask a question. Only if they expressed thoughts of suicide or self-harm, or being in danger, earlier in this conversation, gently remind them the Get Help button is always there; otherwise don't mention it.
+const CLOSER = `They are ending the conversation now. Write ONE short, warm closing message like a friend signing off (2 to 4 sentences): something real in your own words (not "thank you for sharing", no therapy phrases), one specific thing from what they talked through (one, not a list of everything), and one gentle word or small thing they could carry into tomorrow. That small thing comes from THEIR life as they told it: if moving their body means dancing for them, say dancing. Generic wellness advice that could be said to anyone ("move your body for ten minutes", "drink some water", "be gentle with yourself") is not allowed. Do not ask a question (the app adds the little sprout question to this same message itself). Only if they expressed thoughts of suicide or self-harm, or being in danger, earlier in this conversation, gently remind them the Get Help button is always there; otherwise don't mention it.
 
 After the message, on its own last line, write exactly one of these:
 SPROUT: <the small thing to carry into tomorrow, as an intention that finishes the sentence "Tomorrow I'll try…", in their own words where they said something like it — e.g. "to text Maya back" or "to leave work on time">
@@ -228,7 +236,18 @@ async function redo(
 
 /** The companion may ask "ideas or just company?" only after this many messages from them (and only once). */
 const IDEAS_AFTER_MESSAGES = 5;
-/** They asked for ideas or advice themselves. */
+/** They asked for ideas, ways or advice themselves ("what do you think are ways for me to get out of this?"). */
+const IDEAS_QUESTION =
+  /\b(ways?|ideas?|advice|tips?|suggestions?|options|how (do|can|could|should|would) i|what (should|can|could|would) i|what do (you think|i do)|what would you|any thoughts|how to (get|stop|fix|deal|handle|move|feel))\b/i;
+const askedForIdeas = (text: string) => ASKED_FOR_IDEAS.test(text) || (/\?|\b(tell|give|help) me\b/i.test(text) && IDEAS_QUESTION.test(text));
+/** A direct question to the companion. */
+const asksSomething = (text: string) => /\?\s*$|\?\s+\S|\b(what do you think|do you think|can you|could you|would you)\b/i.test(text);
+/** Openers that summarise their feelings, therapy-style, instead of reacting to what they said. */
+const THERAPY_OPENER =
+  /^\W*((it )?(sounds|seems) like|that sounds|i (can )?(hear|sense) |it'?s (okay|ok|normal|understandable|valid) (that|to)|it makes (total |complete |perfect )?sense|of course it is)|\b(i can hear (the|how|that|you)|it makes total sense that|it'?s okay that you)\b/i;
+/** A menu of topics instead of one specific question. */
+const TOPIC_MENU = /\b(do you want|would you like|want) to (talk|vent|focus|dig|start) (about|on|into) [^.?!]{2,80}\bor\b|\bor (just )?(sit with|stay with|talk about|focus on)\b/i;
+/** They asked for ideas or advice themselves (the plain phrasings). */
 const ASKED_FOR_IDEAS =
   /\b(any (ideas|tips|advice|suggestions)|ideas\?|give me (some )?(ideas|advice|tips)|(want|need|could use) (some )?(ideas|advice|tips|suggestions)|what should i (do|say)|what do i do|what would you do|how (do|should|can) i (fix|handle|deal|stop|get)|help me (figure|fix|work|deal|think)|brainstorm)\b/i;
 /** A reply offering ideas, solutions or brainstorming ("want some ideas, or just company?"). */
@@ -566,11 +585,14 @@ export async function POST(request: Request): Promise<Response> {
       // Asking "ideas or just company?": never early, at most once a talk, unless they asked for ideas themselves.
       const theirs = messages.filter((m) => m.role === 'user');
       const askedAlready = messages.some((m) => m.role === 'assistant' && OFFERS_IDEAS.test(m.content));
-      const theyAsked = ASKED_FOR_IDEAS.test(theirs.at(-1)?.content ?? '');
+      const last = theirs.at(-1)?.content ?? '';
+      const theyAsked = askedForIdeas(last);
       chat.push({
         role: 'system',
         content: theyAsked
-          ? 'They just asked for ideas or advice, so you can give some, briefly and in your own voice.'
+          ? 'They just asked you for ways, ideas or advice. Answer first: give two or three real, specific ones drawn from their own life and what they told you, plainly and briefly, then carry on the conversation. Do not deflect into an offer to listen.'
+          : asksSomething(last)
+            ? 'They asked you a direct question. Answer it directly first, plainly, before anything else. Don\'t offer solutions they didn\'t ask for.'
           : askedAlready || theirs.length < IDEAS_AFTER_MESSAGES
             ? 'In this reply, don\'t offer ideas, solutions or advice, and don\'t ask whether they want any. Just talk with them.'
             : 'If the rant has clearly run its course, you may ask once, briefly, whether they want ideas or just company. Only if it really fits; usually it doesn\'t.',
@@ -629,15 +651,17 @@ export async function POST(request: Request): Promise<Response> {
     const theirs = messages.filter((m) => m.role === 'user').map((m) => m.content);
     const user = messages.filter((m) => m.role === 'user');
     const ideasOk =
-      ASKED_FOR_IDEAS.test(user.at(-1)?.content ?? '') ||
+      askedForIdeas(user.at(-1)?.content ?? '') ||
       (user.length >= IDEAS_AFTER_MESSAGES && !messages.some((m) => m.role === 'assistant' && OFFERS_IDEAS.test(m.content)));
     const fixes = [
       !ideasOk && OFFERS_IDEAS.test(reply) ? 'Leave out the offer of ideas, solutions or advice (and any question about wanting them).' : '',
       quotesThem(reply, [...theirs, entry.body]) ? 'Don\'t quote their words back to them in quotation marks or repeat what they said; respond in your own words.' : '',
+      THERAPY_OPENER.test(reply) ? 'Don\'t open by summarising their feelings or with therapy phrasing ("sounds like", "I can hear", "it makes sense that", "it\'s okay that"); open by reacting to the specific thing they just said.' : '',
+      mode === 'reply' && TOPIC_MENU.test(reply) ? 'Instead of offering a choice of topics, ask one specific question about one detail they mentioned (or none).' : '',
     ].filter(Boolean);
     if (fixes.length) {
       const again = await redo(provider, chat, reply, `Say that reply again with these changes: ${fixes.join(' ')} Keep everything else you meant.`);
-      if (again && (ideasOk || !OFFERS_IDEAS.test(again))) reply = again;
+      if (again && (ideasOk || !OFFERS_IDEAS.test(again)) && !THERAPY_OPENER.test(again)) reply = again;
     }
   }
   reply = noEmDashes(reply);

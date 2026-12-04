@@ -53,7 +53,7 @@ const LOCAL_CLOSING = 'Thank you for talking it through. Be gentle with yourself
 function sorry(e: unknown): string {
   return e instanceof TalkFailure && e.code === 'daily_limit'
     ? 'That’s all the talking for today. Your entry is safe, and the companion will be here tomorrow.'
-    : 'I couldn’t reply just now. Your words are still here — try again in a moment.';
+    : 'I couldn’t reply just now. Your words are still here, so try again in a moment.';
 }
 
 /** While debugging: what went wrong, in short (status codes only, never any of your words). */
@@ -140,11 +140,8 @@ export default function TalkChatPage() {
       const lastUser = [...history].reverse().find((m) => m.role === 'user');
       const showHelp = mode !== 'open' && (crisis || (!!lastUser && soundsLikeCrisis(lastUser.content)));
       const closingAsk = mode === 'close' && sprout && bridge.state === 'none' && !showHelp;
-      setMessages([
-        ...history,
-        { role: 'assistant', content: reply, crisis: showHelp },
-        ...(closingAsk ? [{ role: 'assistant' as const, content: BRIDGE_QUESTION }] : []),
-      ]);
+      // The goodbye is ONE message: the kind word and, when it offers something, the little sprout question with it.
+      setMessages([...history, { role: 'assistant', content: closingAsk ? `${reply}\n\n${BRIDGE_QUESTION}` : reply, crisis: showHelp }]);
       if (closingAsk) setBridge({ state: 'asking', sprout });
       if (mode === 'close') setPhase('ended');
     } catch (e) {
@@ -209,7 +206,7 @@ export default function TalkChatPage() {
     setMessages((m) => [...m, { role: 'user', content: yes ? 'Yes' : 'No thanks' }]);
     if (!yes) {
       setBridge({ state: 'done' });
-      setMessages((m) => [...m, { role: 'assistant', content: 'All good — nothing saved. Sleep on it.' }]);
+      setMessages((m) => [...m, { role: 'assistant', content: 'All good, nothing saved. Sleep on it.' }]);
       return;
     }
     setBridge({ state: 'saving', sprout });
@@ -239,7 +236,7 @@ export default function TalkChatPage() {
     } catch (e) {
       setSummary({ state: 'idle' });
       setProblem({
-        text: 'The summary couldn’t be written just now. You can try again, or simply head back — nothing is lost.',
+        text: 'The summary couldn’t be written just now. You can try again, or simply head back. Nothing is lost.',
         retry: null,
         detail: debugDetail(e),
       });
