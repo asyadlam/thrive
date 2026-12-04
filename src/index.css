@@ -2393,7 +2393,7 @@ html.app-shell.keyboard-open .chat-list { flex: 1 1 auto; } /* and the bar sits 
 html.app-shell.keyboard-open .app-main { padding-bottom: 4px; }
 html.app-shell .chat > div:empty { display: none; } /* the scroll marker for after the chat: no gap under the bar */
 
-/* ---------- Page shell (Food memory): the content scrolls inside; header and tab bar never move ---------- */
+/* ---------- Page shell (Food memory): the top bar stays put; the menu comes at the very end of the page ---------- */
 html.page-shell, html.page-shell body { height: 100%; overflow: hidden; overscroll-behavior: none; }
 html.page-shell .app {
   position: fixed;
@@ -2404,9 +2404,13 @@ html.page-shell .app {
   height: 100dvh;
   height: var(--shell-h, 100dvh);
   min-height: 0;
-  overflow: hidden;
+  overflow-y: auto; /* the page scrolls here, inside the shell: nothing drags the top bar along */
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
-html.page-shell .app-header { position: relative; flex: none; }
-html.page-shell .app-main { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding-bottom: 32px; }
+html.page-shell .app-header { position: sticky; top: 0; flex: none; }
+html.page-shell .app-main { flex: 1 0 auto; padding-bottom: 8px; }
+html.page-shell .food-memory-list { margin-bottom: 16px; } /* the menu follows the last food closely */
+/* The menu isn't pinned over the foods: it sits after the last food and shows when you scroll to the very end. */
 html.page-shell .bottom-nav { position: relative; left: auto; transform: none; flex: none; margin: 0 auto; }
-html.page-shell.keyboard-open .bottom-nav { display: none; } /* while typing, the room goes to the form and the list */
+html.page-shell.keyboard-open .bottom-nav { display: none; } /* and never pops up while you're typing */
