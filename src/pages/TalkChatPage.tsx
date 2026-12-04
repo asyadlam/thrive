@@ -15,6 +15,7 @@ import {
   MAX_CHAT_MESSAGES,
   TalkFailure,
   askCompanion,
+  type BridgeWords,
   openingRequest,
   rememberOpening,
   toTranscript,
@@ -38,8 +39,10 @@ type Summary =
  * The talk-to-tomorrow bridge: when the goodbye offers something to try tomorrow, the companion asks once whether
  * to make it tomorrow's little sprout. Nothing is saved unless I say yes.
  */
-type Bridge = { state: 'none' } | { state: 'asking'; sprout: string } | { state: 'saving'; sprout: string } | { state: 'done' };
+type Bridge = { state: 'none' } | { state: 'asking'; sprout: string; words: BridgeWords } | { state: 'saving'; sprout: string; words: BridgeWords } | { state: 'done' };
 const BRIDGE_QUESTION = 'Want that as tomorrow’s little sprout?';
+/** The bridge in English, when the goodbye didn't bring its own words. */
+const ENGLISH_BRIDGE: BridgeWords = { lang: 'en', ask: BRIDGE_QUESTION, declined: 'All good, nothing saved. Sleep on it.', saved: 'Done. Tomorrow’s little sprout: I’ll try' };
 
 /** A memory note the companion suggested after a talk: kept only if it stays checked when I save. */
 type Proposal = { text: string; keep: boolean };
@@ -135,14 +138,16 @@ export default function TalkChatPage() {
     request.current = controller;
     try {
       const opening = mode === 'open' ? openingRequest() : undefined;
-      const { reply, crisis, builtIn, sprout } = await askCompanion(mode, entryText, toApi(history), controller.signal, opening, memoryForChat);
+      const { reply, crisis, builtIn, sprout, bridge: words } = await askCompanion(mode, entryText, toApi(history), controller.signal, opening, memoryForChat);
       if (opening) rememberOpening(opening, reply, builtIn);
       const lastUser = [...history].reverse().find((m) => m.role === 'user');
       const showHelp = mode !== 'open' && (crisis || (!!lastUser && soundsLikeCrisis(lastUser.content)));
       const closingAsk = mode === 'close' && sprout && bridge.state === 'none' && !showHelp;
       // The goodbye is ONE message: the kind word and, when it offers something, the little sprout question with it.
-      setMessages([...history, { role: 'assistant', content: closingAsk ? `${reply}\n\n${BRIDGE_QUESTION}` : reply, crisis: showHelp }]);
-      if (closingAsk) setBridge({ state: 'asking', sprout });
+      // One message, one language: the question comes in the goodbye's own language.
+      const bridgeWords = words ?? ENGLISH_BRIDGE;
+      setMessages([...history, { role: 'assistant', content: closingAsk ? `${reply}\n\n${bridgeWords.ask}` : reply, crisis: showHelp }]);
+      if (closingAsk) setBridge({ state: 'asking', sprout, words: bridgeWords });
       if (mode === 'close') setPhase('ended');
     } catch (e) {
       if (controller.signal.aborted) return;
@@ -202,21 +207,21 @@ export default function TalkChatPage() {
   /** Yes: tomorrow's little sprout becomes the closing's intention (in their words). No: nothing is saved. */
   async function answerBridge(yes: boolean) {
     if (bridge.state !== 'asking') return;
-    const { sprout } = bridge;
+    const { sprout, words } = bridge;
     setMessages((m) => [...m, { role: 'user', content: yes ? 'Yes' : 'No thanks' }]);
     if (!yes) {
       setBridge({ state: 'done' });
-      setMessages((m) => [...m, { role: 'assistant', content: 'All good, nothing saved. Sleep on it.' }]);
+      setMessages((m) => [...m, { role: 'assistant', content: words.declined }]);
       return;
     }
-    setBridge({ state: 'saving', sprout });
+    setBridge({ state: 'saving', sprout, words });
     try {
       const tomorrow = shiftDay(todayKey(), 1);
       const before = (await getHealthDay(tomorrow))?.intention?.trim() ?? '';
       const text = sprout.slice(0, INTENTION_MAX);
       await setIntention(tomorrow, text);
-      const replaced = before && before !== text ? ` (it replaced “${before}”)` : '';
-      setMessages((m) => [...m, { role: 'assistant', content: `Done. Tomorrow’s little sprout: I’ll try ${text.replace(/[.!]+$/, '')}.${replaced}` }]);
+      const replaced = before && before !== text && words.lang.startsWith('en') ? ` (it replaced “${before}”)` : '';
+      setMessages((m) => [...m, { role: 'assistant', content: `${words.saved} ${text.replace(/[.!]+$/, '')}.${replaced}` }]);
     } catch {
       setMessages((m) => [...m, { role: 'assistant', content: 'That didn’t save just now. You can add it on tomorrow’s Daily Sprout page.' }]);
     }
@@ -391,7 +396,7 @@ export default function TalkChatPage() {
           )}
 
           {phase === 'ended' && (bridge.state === 'asking' || bridge.state === 'saving') && (
-            <div className="chat-bridge" role="group" aria-label={BRIDGE_QUESTION}>
+            <div className="chat-bridge" role="group" aria-label={bridge.state === "asking" || bridge.state === "saving" ? bridge.words.ask : BRIDGE_QUESTION}>
               <button type="button" className="btn-primary btn-small" disabled={bridge.state === 'saving'} onClick={() => void answerBridge(true)}>
                 {bridge.state === 'saving' ? 'Saving…' : 'Yes, add it'}
               </button>

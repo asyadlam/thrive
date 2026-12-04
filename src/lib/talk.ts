@@ -96,7 +96,7 @@ export async function askCompanion(
   opening?: { angle: OpeningAngle; avoidOpener: string },
   /** Companion memory notes included in this chat; and, for a summary, whether to suggest new notes. */
   memory?: { notes: string[]; proposeNotes?: boolean },
-): Promise<{ reply: string; crisis: boolean; builtIn: boolean; notes: string[]; sprout: string }> {
+): Promise<{ reply: string; crisis: boolean; builtIn: boolean; notes: string[]; sprout: string; bridge: BridgeWords | null }> {
   let res: Response;
   try {
     res = await fetch('/api/talk', {
@@ -121,6 +121,7 @@ export async function askCompanion(
     builtIn?: unknown;
     notes?: unknown;
     sprout?: unknown;
+    bridge?: unknown;
     error?: unknown;
     providerStatus?: unknown;
     providerCode?: unknown;
@@ -142,5 +143,14 @@ export async function askCompanion(
     : [];
   // Closing only: the small intention for tomorrow, when the goodbye really offers one.
   const sprout = mode === 'close' && typeof data.sprout === 'string' ? data.sprout.trim().slice(0, 140) : '';
-  return { reply: data.reply.trim(), crisis: data.crisis === true, builtIn: data.builtIn === true, notes, sprout };
+  // …and the little sprout question and its two answers in her language (null: the English ones are used).
+  const b = (data.bridge ?? null) as Record<string, unknown> | null;
+  const text = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+  const bridge = mode === 'close' && b && text(b.ask, 160) && text(b.declined, 160) && text(b.saved, 120)
+    ? { lang: text(b.lang, 12), ask: text(b.ask, 160), declined: text(b.declined, 160), saved: text(b.saved, 120).replace(/[.…:]+$/, '') }
+    : null;
+  return { reply: data.reply.trim(), crisis: data.crisis === true, builtIn: data.builtIn === true, notes, sprout, bridge };
 }
+
+/** The little sprout question and its two short answers, in the language of the goodbye. */
+export type BridgeWords = { lang: string; ask: string; declined: string; saved: string };
