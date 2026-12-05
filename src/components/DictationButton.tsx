@@ -11,6 +11,7 @@ import {
   watchForInterruption,
   type DictationError,
 } from '../lib/dictation';
+import { closeMicrophone, micMessage, openMicrophone } from '../lib/microphone';
 
 type Props = {
   /** The field's current text: dictated words are added after it. */
@@ -69,7 +70,7 @@ export default function DictationButton({ value, onChange, maxLength, label, chi
     timers.current = [];
   }
   function releaseMic() {
-    stream.current?.getTracks().forEach((t) => t.stop());
+    closeMicrophone(stream.current);
     stream.current = null;
   }
 
@@ -103,10 +104,13 @@ export default function DictationButton({ value, onChange, maxLength, label, chi
     setNote('');
     setPhase('starting');
     try {
-      stream.current = await navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch {
+      // The one shared way Thrive asks for the microphone, straight from this tap.
+      stream.current = await openMicrophone();
+    } catch (e) {
       releaseMic();
-      gentleFail(); // permission denied or no microphone
+      if (!mounted.current) return;
+      setPhase('idle');
+      setNote(micMessage(e)); // switched off, or no microphone: said once, calmly; no asking again by itself
       return;
     }
     if (!mounted.current) return releaseMic();
@@ -160,7 +164,8 @@ export default function DictationButton({ value, onChange, maxLength, label, chi
     letGo.current();
     clearTimers();
     const r = recorder.current;
-    if (r && r.state !== 'inactive') r.stop(); // → finish()
+    if (r && r.state !== 'inactive') r.stop(); // → finish(), with what was recorded
+    releaseMic(); // let the microphone go right here, not later in a callback
   }
 
   async function finish(mimeType: string) {

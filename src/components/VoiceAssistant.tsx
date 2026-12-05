@@ -6,6 +6,7 @@ import { applyUndo, type UndoSnapshot } from '../lib/undo';
 import { notifyDataChanged } from '../lib/dataEvents';
 import { getAssistantDay } from '../lib/assistantContext';
 import { INTERRUPTED_EMPTY_NOTE, INTERRUPTED_NOTE, MAX_RECORDING_MS, canDictate, keepScreenAwake, pickFormat, transcribe, watchForInterruption } from '../lib/dictation';
+import { closeMicrophone, micMessage, openMicrophone } from '../lib/microphone';
 import { todayKey } from '../lib/journal';
 
 /** The assistant lives on Daily Sprout only (every day view of it); null on every other page. */
@@ -139,7 +140,7 @@ export default function VoiceAssistant() {
   );
 
   function releaseMic() {
-    stream.current?.getTracks().forEach((t) => t.stop());
+    closeMicrophone(stream.current);
     stream.current = null;
   }
 
@@ -191,13 +192,16 @@ export default function VoiceAssistant() {
   async function start() {
     setPhase('starting');
     try {
-      stream.current = await navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch {
+      // The one shared way Thrive asks for the microphone, straight from this tap.
+      stream.current = await openMicrophone();
+    } catch (e) {
       releaseMic();
+      if (!alive.current) return;
       setPhase('idle');
-      show(['I couldn’t use the microphone. Check that Thrive is allowed to use it.']);
+      show([micMessage(e)]); // switched off, or no microphone: said once, calmly; no asking again by itself
       return;
     }
+    if (!alive.current) return releaseMic();
     let r: MediaRecorder;
     try {
       const mimeType = pickFormat();
@@ -239,7 +243,8 @@ export default function VoiceAssistant() {
     window.clearTimeout(capTimer.current);
     stopHush();
     const r = recorder.current;
-    if (r && r.state !== 'inactive') r.stop(); // → finish()
+    if (r && r.state !== 'inactive') r.stop(); // → finish(), with what was heard
+    releaseMic(); // let the microphone go right here, not later in a callback
   }
 
   async function finish(mimeType: string) {
