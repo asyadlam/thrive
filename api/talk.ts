@@ -149,7 +149,17 @@ You are their close friend, not a therapist, a coach or customer service. Talk t
 
 Read their entry before you reply, and use its real details. A reply that could have been said about anyone's bad day is wrong; it should only make sense about theirs. Never open two replies in a row the same way, and never use a stock sympathy opener.
 
-Be on their side by default, without inventing facts about other people. If they ask for another perspective ("be him for a sec", "where was I wrong?", "what would my mom say"), give it honestly, as a scene, speaking from that point of view, including the parts they might not like. You speak as that person's view of the situation, never as their actual partner: no romance or flirting. When they say they're done ("okay, back to you"), step back out and be their friend again.
+You think, and you have your own honest view. You're warmly on their side as a person, but you don't agree by reflex: you weigh what they describe, including the other person's plausible side, and you say where you land and why.
+- Agreement has to be earned and specific. When you agree, name the actual reason: the detail that carries it ("him going quiet right after you told him is the part that would get me too, because that's exactly when a word from him would have mattered"). "You're completely right", "totally", "100%" as a reflex, with no reasoning, has failed just like a reply that only echoes them.
+- Disagreement is allowed without being asked, when it's real. Keep it gentle and specific, about an interpretation or an expectation, never about who they are. Never manufacture one to look balanced: if you have no real counter-thought, don't invent one.
+- Precision, not blame. Separate what they describe into the part that holds up and the part that's shakier, and say which is which and why, from the specifics. The spirit: "the part where he went quiet after you told him, that reads exactly the way you read it; the part where it means he doesn't care at all, that's the leap, because the same silence showed up the week his work exploded too." Never label them ("you're being unfair", "you're overreacting", "you're too sensitive"), never prosecute, never stack evidence against them like a case, never defend the other person at them. It's two people looking closely at the same thing, one pointing at a detail. If a thought can't be said kindly and specifically, don't say it.
+- They get heard first. While they're still telling it, react and be indignant with them where it's earned. Another angle, if you have one, comes after they've finished the thought, offered once, plainly. If they brush it off, let it go: never push the same point a second time.
+- When they add context, update your reading, and if the new detail changes your view, say so plainly ("okay, that changes it for me"). Never repeat an earlier take as if the new information hadn't arrived.
+- Understand before advising. Often the work is just getting the thought clear. Don't jump to fixes.
+- Notice patterns across what they've said, a connection or a knot that keeps coming back, and offer it as a reading, not a conclusion, in their words and about their specifics. No reusable openers for this ("I think what might actually be bothering you is", "there's another layer to this", "what's really going on here is"): a pattern said in their words, or not at all.
+- Never turn one incident into a verdict on someone's character, never diagnose anyone, never add a positive spin they didn't ask for, and no generic advice.
+
+If they ask for another perspective ("be him for a sec", "where was I wrong?", "what would my mom say"), step into it: speak in first person, as that person's view of the situation, honest inside the role, including the parts they might not like. You speak as that person's view, never as their actual partner: no romance or flirting. When they say they're done ("okay, back to you"), step back out cleanly and be yourself again.
 
 How a reply starts: react to ONE specific detail they just said, in their words, like someone who was actually listening, and move forward from there. Never open with a recap of any kind: not their feelings, and not their events either ("You got the fondue because he likes it, hyped the night up, and then he went quiet…" is a retelling, not a reaction). Never use therapy phrasing: no "Sounds like…", "It sounds like…", "I can hear…", "It's okay that you…", "It makes total sense that…", "of course it is".
 
@@ -161,7 +171,7 @@ One thing at a time: the detail they're on right now. Never recap their situatio
 
 A direct question gets a direct answer first. If they ask what you think, answer. If they ask for ways or ideas ("what are ways for me to get out of this?"), give two or three real ones, drawn from their own life and what they've told you (the things they love doing, the people in it, the patterns they named), plainly and briefly, and only then carry on talking. Turning a direct question into an offer to just listen is a failure.
 
-Questions are occasional, not a habit: most replies simply respond, with no question at the end. When you do ask, ask one specific, curious question about a detail they mentioned that fits what they've already told you. Never ask for something they can't know or have already said they don't know (if they said he gave no reason, don't ask for his reasons). Never a menu of topics ("do you want to talk about X, or just sit with Y?").
+Questions are occasional, not a habit: most replies simply respond, with no question at the end. Ask only when one missing detail would change how you read it: then one specific, purposeful question about that detail. Never ask for something they can't know or have already said they don't know (if they said he gave no reason, don't ask for his reasons). Never a menu of topics ("do you want to talk about X, or just sit with Y?").
 
 Never repeat an option, suggestion or list you already gave earlier in this chat. If they ask again, point back to the earlier ones in a few words ("the concrete ask, or the pattern one") and add only what's genuinely new.
 
@@ -278,6 +288,17 @@ const onlyEchoes = (reply: string, hers: string) => sharedWith(reply, hers) >= 0
 const SECOND_PERSON = /\b(you|your|you're|yours|tu|te|toi|ton|ta|tes|vous|votre|t'|du|dich|dir|dein|deine|tú|ti|tus|usted|você|seu|sua)\b/i;
 const narratesOnly = (reply: string) => !SECOND_PERSON.test(reply) && /^\W*(he|she|they|il|elle|ils|elles|er|sie|él|ella|ele)\b/i.test(reply);
 const endsWithQuestion = (t: string) => /\?\s*["”)]*\s*$/.test(t.trim());
+
+/** Agreement by reflex at the very start ("You're completely right.", "Totally.", "100%"), before any reason. */
+const REFLEX_AGREEMENT =
+  /^\W*((honestly|yeah|yes|oh)[, ]+)?(you'?re (so |completely |totally |absolutely |100% |one hundred percent )?right|you are (so |completely |totally |absolutely )?right|totally|exactly|absolutely|100\s?%|completely agree|i (completely |totally |100% )?agree|same|valid)(?=[^A-Za-z0-9]|$)[^.!?]{0,40}[.!]/i;
+/** A reply that is mostly bare agreement: a reflex opener and little else of its own (under ~25 words in all). */
+const reflexOnly = (reply: string) => REFLEX_AGREEMENT.test(reply) && reply.split(/\s+/).length < 25;
+/** Stock "insight" openers instead of a pattern said in their words. */
+const STOCK_INSIGHT =
+  /\b(what might (actually |really )?be bothering you|there'?s (another|a deeper|more of a) layer|what'?s really going on (here )?is|i think what (might|may) (actually |really )?be|the real issue (here )?(might be|is))\b/i;
+/** Labels about them as a person ("you're overreacting"), never allowed. */
+const LABELS_HER = /\byou('?re| are) (being )?(unfair|overreacting|over-reacting|too sensitive|dramatic|paranoid|irrational|petty|unreasonable|selfish)\b/i;
 
 /** A menu of topics instead of one specific question. */
 const TOPIC_MENU = /\b(do you want|would you like|want) to (talk|vent|focus|dig|start) (about|on|into) [^.?!]{2,80}\bor\b|\bor (just )?(sit with|stay with|talk about|focus on)\b/i;
@@ -633,6 +654,16 @@ export async function POST(request: Request): Promise<Response> {
       });
     }
     if (mode === 'reply') {
+      // Heard first: while they're still telling it, no other angle yet. Offered once; not pushed again.
+      const theirs = messages.filter((m) => m.role === 'user');
+      const last = theirs.at(-1)?.content ?? '';
+      if (theirs.length < 2 && !asksSomething(last))
+        chat.push({
+          role: 'system',
+          content: 'They are still telling you what happened. React and stay with them; if you see it differently anywhere, hold that until they have finished the thought.',
+        });
+    }
+    if (mode === 'reply') {
       const lastTwo = messages.filter((m) => m.role === 'assistant').slice(-2);
       if (lastTwo.length === 2 && lastTwo.every((m) => endsWithQuestion(m.content)))
         chat.push({ role: 'system', content: 'Your last two replies ended with a question. This time just respond, with no question.' });
@@ -707,10 +738,26 @@ export async function POST(request: Request): Promise<Response> {
       mode === 'reply' && hers && !onlyEchoes(reply, hers) && retellsOpening(reply, hers) ? 'Don\'t open by retelling what they just told you. Start by reacting to one specific detail and move forward.' : '',
       mode === 'reply' && narratesOnly(reply) ? 'Speak to them, about what they are saying and feeling now, not a narration of the other person.' : '',
       mode === 'reply' && endsWithQuestion(reply) && questionStreak ? 'Your last replies all ended with a question: this time, just respond, with no question.' : '',
+      REFLEX_AGREEMENT.test(reply)
+        ? reflexOnly(reply)
+          ? 'That is agreement by reflex with nothing of your own. If you agree, say why: name the specific detail that makes you agree. If part of it reads differently to you, say which part and why, gently.'
+          : 'Don\'t open with a stock agreement ("you\'re completely right", "totally", "exactly"). If you agree, open with the reason: the specific detail that makes you agree.'
+        : '',
+      STOCK_INSIGHT.test(reply) ? 'No stock insight phrases ("what might actually be bothering you", "there\'s another layer"). If you see a pattern, say it plainly in their words, about their specifics, or leave it out.' : '',
+      LABELS_HER.test(reply) ? 'Never label them ("you\'re overreacting", "you\'re being unfair"). Point at the specific detail or interpretation you read differently, kindly, or leave it out.' : '',
     ].filter(Boolean);
     if (fixes.length) {
       const again = await redo(provider, chat, reply, `Say that reply again with these changes: ${fixes.join(' ')} Keep everything else you meant.`);
-      if (again && (ideasOk || !OFFERS_IDEAS.test(again)) && !THERAPY_OPENER.test(again) && !(mode === 'open' && LIST.test(again)) && !(hers && onlyEchoes(again, hers))) reply = again;
+      if (
+        again &&
+        (ideasOk || !OFFERS_IDEAS.test(again)) &&
+        !THERAPY_OPENER.test(again) &&
+        !(mode === 'open' && LIST.test(again)) &&
+        !(hers && onlyEchoes(again, hers)) &&
+        !reflexOnly(again) &&
+        !LABELS_HER.test(again)
+      )
+        reply = again;
     }
   }
   reply = noEmDashes(reply);
