@@ -71,6 +71,8 @@ export default function Journal() {
         )}
       </section>
 
+      {showDreams && <DreamsSection />}
+
       <Link to="/journal/look-back" className="card choice-card look-back-card">
         <span className="quick-action-icon look-back-icon">
           <CalendarIcon />
@@ -84,7 +86,6 @@ export default function Journal() {
 
       <hr className="journal-divider" />
 
-      {showDreams && <DreamsSection />}
       {showHealth && <HealthSection />}
       <Link to="/journal/time-capsule" className="card choice-card look-back-card time-capsule-card">
         <span className="quick-action-icon look-back-icon">

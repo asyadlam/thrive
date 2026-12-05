@@ -1798,9 +1798,13 @@ select.input { appearance: auto; }
 /* ---------- Journal tab: Dreams & Nightmares section, and the calendar's three marks ---------- */
 .dreams { margin-top: 28px; scroll-margin-top: 76px; }
 .dreams:first-child { margin-top: 0; }
-.day-marks { display: flex; align-items: center; justify-content: center; gap: 2px; height: 7px; }
+.day-marks { display: flex; align-items: center; justify-content: center; gap: 2px; height: 8px; }
 .day-mark { display: inline-block; flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; }
-.day-mark.page { background: var(--green-500); } /* journal entry: filled dot */
+.day-mark.page { /* journal entry ("Need to talk about it"): a little red heart, like its icon */
+  width: 8px; height: 8px; border-radius: 0; background: var(--help);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 21s-8.5-5.2-8.5-11.6A4.6 4.6 0 0 1 12 6.6a4.6 4.6 0 0 1 8.5 2.8C20.5 15.8 12 21 12 21z'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 21s-8.5-5.2-8.5-11.6A4.6 4.6 0 0 1 12 6.6a4.6 4.6 0 0 1 8.5 2.8C20.5 15.8 12 21 12 21z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
 .day-mark.quick { border: 1.5px solid var(--green-700); } /* quick entry: ring */
 .day-mark.dream, .day-mark.nightmare { transform: rotate(30deg); } /* dream and nightmare: a crescent moon, like ☾ */
 .day-mark.dream { box-shadow: inset 2.5px -1px 0 0 #76669F; } /* lavender */
@@ -1815,6 +1819,7 @@ select.input { appearance: auto; }
 }
 .calendar-legend li { display: inline-flex; align-items: center; gap: 6px; }
 .calendar-legend .day-mark { width: 9px; height: 9px; }
+.calendar-legend .day-mark.page { width: 11px; height: 11px; }
 .calendar-legend .day-mark.dream { box-shadow: inset 3px -1px 0 0 #76669F; }
 .calendar-legend .day-mark.nightmare { box-shadow: inset 4px -1px 0 0 #6E4F69; }
 .legend-count { margin-left: 4px; color: var(--ink-soft); font-weight: 700; }
@@ -2464,5 +2469,5 @@ html.page-shell.keyboard-open .bottom-nav { display: none; } /* and never pops u
 .journal-talk .list-link { background: var(--inset); border: 0; border-radius: var(--row-radius); box-shadow: none; }
 .journal-talk .list-link:hover { background: #F4EEE3; }
 /* Dreams & Nightmares on the Journal tab: the same card as "Need to talk about it", with a lavender moon. */
-.dreams-card { margin-top: 28px; scroll-margin-top: 76px; }
+.dreams-card { margin-top: 12px; scroll-margin-top: 76px; }
 .dreams-icon { background: #F2EFF8; color: #76669F; }
