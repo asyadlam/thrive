@@ -36,18 +36,40 @@ export default function Journal() {
     <PageShell title="Journal" subtitle="A space for your thoughts and reflections." pet>
       <h2 className="section-title">What would help right now?</h2>
 
-      <div className="choice-list">
-        <Link to="/journal/talk" className="card choice-card">
+      {/* "Need to talk about it", with today's pages inside the same card (like Dreams & Nightmares). */}
+      <section className="card journal-talk" aria-labelledby="journal-talk-title">
+        <Link to="/journal/talk" className="choice-card journal-talk-head">
           <span className="quick-action-icon talk-icon">
             <MyLifeIcon />
           </span>
           <span className="quick-action-text">
-            <strong>Need to talk about it</strong>
+            <strong id="journal-talk-title">Need to talk about it</strong>
             <span>A blank page to write as much as you need.</span>
           </span>
           <span className="quick-action-arrow" aria-hidden="true">›</span>
         </Link>
-      </div>
+        {talkEntries.length > 0 && (
+          <div className="journal-talk-today">
+            <h3 className="journal-talk-label">Written today</h3>
+            <ul className="list-index">
+              {talkEntries.map((t) => (
+                <li key={t.id}>
+                  <Link to={`${t.book === 'dreams' ? DREAMS_BASE : '/journal'}/talk/${t.id}`} className="list-link">
+                    <span className="list-link-main">
+                      <span className="list-link-title">{talkEntryLabel(t)}</span>
+                      <span className="list-link-meta kind-meta">
+                        {formatTime(t.updatedAt)}
+                        <KindPill kind={kindOf(t, t.book)} />
+                      </span>
+                    </span>
+                    <span className="quick-action-arrow" aria-hidden="true">›</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </section>
 
       <Link to="/journal/look-back" className="card choice-card look-back-card">
         <span className="quick-action-icon look-back-icon">
@@ -59,26 +81,6 @@ export default function Journal() {
         </span>
         <span className="quick-action-arrow" aria-hidden="true">›</span>
       </Link>
-
-
-      {talkEntries.length > 0 && (
-        <>
-          <h2 className="section-title talk-list-title">Written today</h2>
-          <ul className="talk-list">
-            {talkEntries.map((t) => (
-              <li key={t.id}>
-                <Link to={`${t.book === 'dreams' ? DREAMS_BASE : '/journal'}/talk/${t.id}`} className="talk-list-item">
-                  <span className="talk-list-label">{talkEntryLabel(t)}</span>
-                  <span className="hint kind-meta">
-                    {formatTime(t.updatedAt)}
-                    <KindPill kind={kindOf(t, t.book)} />
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
 
       <hr className="journal-divider" />
 

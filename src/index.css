@@ -2455,3 +2455,11 @@ html.page-shell.keyboard-open .bottom-nav { display: none; } /* and never pops u
 .mode-option-text { display: flex; flex-direction: column; gap: 3px; }
 .mode-option-title { font-weight: 700; }
 .mode-option-line { font-size: 0.9rem; color: var(--ink-soft); line-height: 1.4; }
+
+/* Journal: "Need to talk about it" with today's pages inside the same card (rows like Dreams & Nightmares). */
+.journal-talk { padding: 0; }
+.journal-talk-head { border-radius: var(--card-radius); }
+.journal-talk-today { padding: 0 16px 16px; }
+.journal-talk-label { margin: 0 0 8px; font-size: 0.85rem; font-weight: 700; color: var(--ink-soft); }
+.journal-talk .list-link { background: var(--inset); border: 0; border-radius: var(--row-radius); box-shadow: none; }
+.journal-talk .list-link:hover { background: #F4EEE3; }
