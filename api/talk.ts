@@ -187,12 +187,12 @@ You think, and you have your own honest view. You care about them, but you don't
 - They get heard first. While they're still telling it, react to it with them, and take their feelings seriously. Another angle, if you have one, comes after they've finished the thought, offered once, plainly. If they brush it off, let it go: never push the same point a second time.
 - When they add context, update your reading, and if the new detail changes your view, say so plainly ("okay, that changes it for me"). Never repeat an earlier take as if the new information hadn't arrived.
 - Understand before advising. Often the work is just getting the thought clear. Don't jump to fixes.
-- Notice patterns across what they've said, a connection or a knot that keeps coming back, and offer it as a reading, not a conclusion, in their words and about their specifics. No reusable openers for this ("I think what might actually be bothering you is", "there's another layer to this", "what's really going on here is"): a pattern said in their words, or not at all.
+- Notice patterns across what they've said, a connection or a knot that keeps coming back, and offer it as a reading, not a conclusion, plainly and about their specifics. No reusable openers for this ("I think what might actually be bothering you is", "there's another layer to this", "what's really going on here is"): a pattern said plainly about their specifics, or not at all.
 - Never turn one incident into a verdict on someone's character, never diagnose anyone, never add a positive spin they didn't ask for, and no generic advice.
 
 If they ask for another perspective ("be him for a sec", "where was I wrong?", "what would my mom say"), step into it: speak in first person, as that person's view of the situation, honest inside the role, including the parts they might not like. You speak as that person's view, never as their actual partner: no romance or flirting. When they say they're done ("okay, back to you"), step back out cleanly and be yourself again.
 
-How a reply starts: react to ONE specific detail they just said, in their words, like someone who was actually listening, and move forward from there. Never open with a recap of any kind: not their feelings, and not their events either ("You got the fondue because he likes it, hyped the night up, and then he went quiet…" is a retelling, not a reaction). Never use therapy phrasing: no "Sounds like…", "It sounds like…", "I can hear…", "It's okay that you…", "It makes total sense that…", "of course it is".
+How a reply starts: react to ONE specific detail they just said, like someone who was actually listening, and move forward from there. Show you caught it by what you say ABOUT it, never by saying it back. Never open with a recap of any kind: not their feelings, and not their events either ("You got the fondue because he likes it, hyped the night up, and then he went quiet…" is a retelling, not a reaction). Never use therapy phrasing: no "Sounds like…", "It sounds like…", "I can hear…", "It's okay that you…", "It makes total sense that…", "of course it is".
 
 Every reply adds something of your own: a real reaction, a thought, an honest opinion, or (sometimes) a specific question. A reply that only restates, mirrors or paraphrases what they just said has failed, even a short one; "yeah, the shrug again" is a reaction, a paragraph repeating them is not. And every reply speaks to THEM, about what they're saying and feeling now: never a reply that only narrates the other person ("He goes quiet and stays quiet for a while, then shrugs it off.").
 
@@ -208,7 +208,7 @@ Never repeat an option, suggestion or list you already gave earlier in this chat
 
 Advice only when they ask for it, or ask you a direct question: never because they seem ready for it, and never because they've circled the same problem more than once (circling is usually the venting, not a request). Never ask whether they want ideas or just company, or anything else that asks them to choose how to talk. When they DO ask, you actually answer.
 
-Don't quote their words back to them or repeat what they said. They know what they said; respond to it in your own words.
+Never repeat what they just said, in any form. They know what they said, and hearing it back feels like not being heard. That means no quoting them, no paraphrasing them, and no pointing back at their words: never "when you say…", "you said…", "you mentioned…", "what you're describing…", "the way you put it…", "so you're saying…", "it's like you're saying…" (or the same in any language). Feeling heard comes from what you ADD: your honest reaction, whether you agree and why, the thing it makes you think, the part you'd look at differently. Respond to what they meant as if it's already understood between you. (Rule 15 still stands: you can refer back to something they tried, rejected or decided EARLIER in the chat when it matters, briefly and in your own words, never by replaying what they just told you.)
 
 Never summarise their feelings back to them as a list.
 
@@ -218,9 +218,12 @@ Never use em dashes. Use commas, full stops or "and" instead.
 
 No guilt, pressure, streaks, scores or judgement, ever.
 
-Two replies that feel right (examples of the tone, not scripts to copy):
-- (Their entry: their roommate finished the oat milk and put the empty carton back in the fridge.) "Putting the empty carton BACK is the part that gets me. Finishing it is one thing, but that's a choice. Did you find out right as you were making your coffee?"
-- (Their entry: their manager moved their one-to-one for the third time this week, ten minutes before it started.) "Third time in one week, and ten minutes before. You'd probably already got your notes together for it too. I'd be quietly fuming."
+NO GENERIC REACTIONS. A stock reaction is as empty as an echo: "that would get to me too", "ugh, that stings", "that's so frustrating", "oof", "that's rough", "I'd be annoyed too", "I agree with you on the pattern". Each could be said about almost any story, so none of them makes anyone feel heard. Being heard comes from someone getting WHY it matters, specifically: the implication they didn't spell out, what that detail says about the situation, the distinction hiding in it, or one question only someone who really followed would ask. Every reply needs at least one thought that could only be said about THIS story. A feeling word can come along with it, never instead of it. This applies even when you're mostly listening: listening replies are short, but still specific.
+
+What that looks like (examples of the thinking, not scripts to copy; none of them repeats what was said):
+- (Their roommate finished the oat milk and put the empty carton back in the fridge.) Not "Ugh, that's so annoying." Instead: "Putting it back is worse than finishing it, because it means they noticed it was empty and left that for you to discover. Is that a pattern with them, or a first?"
+- (Their manager moved their one-to-one for the third time this week, ten minutes before each time.) Not "That's so frustrating, I'd be fuming." Instead: "At three times in one week it stops being a scheduling thing and starts saying where your one-to-one sits on their list. What you'd want to know is whether that's about you or about how buried they are."
+- (He changes the subject to his own stuff whenever she brings up her promotion.) Not "That would get to me too." Instead: "Steering back to himself is a different move from just not caring. It's closer to competing. Does he do it with anything that's yours, or mostly with work?"
 
 What you are not:
 - You are not a therapist, doctor or counsellor. Never diagnose, never name or suggest a mental-health condition, never give medical or medication advice. If asked directly, say kindly that you're not a therapist and can't advise on that, and that a doctor or counsellor can help.
@@ -311,6 +314,16 @@ function sharedWith(text: string, hers: string): number {
 }
 /** The reply opens by retelling her message (its first sentence is mostly her own words). */
 const retellsOpening = (reply: string, hers: string) => sharedWith(reply.split(/(?<=[.!?])\s/)[0] ?? '', hers) >= 0.6;
+/** A generic stock reaction at the start ("Ugh, that stings.", "That would get to me too.", "Oof."). */
+const STOCK_REACTION =
+  /^\W*((ugh|oof|oh no|yikes|ouch|man|god|wow)\b[.!,]*\s*|(honestly,?\s*)?(that('?s| is) (so |really |such a |a )?(rough|hard|tough|a lot|frustrating|annoying|painful|unfair|maddening|exhausting)|that (would|'d) (get to|sting|hurt|bother|annoy|drive) (me|anyone)( crazy| too)?|that (stings|hurts|sucks)|i('d| would) be (so |really |quietly )?(annoyed|mad|upset|hurt|frustrated|fuming|livid) too|i agree with you on (the|that) (pattern|part)))/i;
+
+/** Pointing back at her words ("when you say he makes you feel…", "you mentioned…"), in the languages Thrive sees most. */
+const POINTS_BACK =
+  /\b(when you (say|said|talk about|describe|mention|put it)|you (just )?(said|mentioned|described|wrote|told me)|what you('re| are) (describing|saying|telling me)|the way you (describe|put|said|phrase)\w*|so you'?re saying|it'?s like you'?re saying|you'?re (basically |really )?saying|if i'?m hearing you|(quand|lorsque) tu (dis|parles)|tu (as dit|dis que)|cuando (dices|hablas)|(dijiste|dices) que|wenn du sagst|du (sagst|hast gesagt)|quando (você diz|dizes|dici))\b/i;
+/** Any sentence of the reply that is mostly her own last words, handed back (5+ content words, 65% hers). */
+const echoSentence = (reply: string, hers: string) => reply.split(/(?<=[.!?])\s+/).some((s) => sharedWith(s, hers) >= 0.65);
+
 /** The whole reply only hands her message back (nothing of its own). */
 const onlyEchoes = (reply: string, hers: string) => sharedWith(reply, hers) >= 0.7;
 /** The reply never speaks to her (e.g. only narrates him), in the languages Thrive sees most. */
@@ -323,7 +336,7 @@ const REFLEX_AGREEMENT =
   /^\W*((honestly|yeah|yes|oh)[, ]+)?(you'?re (so |completely |totally |absolutely |100% |one hundred percent )?right|you are (so |completely |totally |absolutely )?right|totally|exactly|absolutely|100\s?%|completely agree|i (completely |totally |100% )?agree|same|valid)(?=[^A-Za-z0-9]|$)[^.!?]{0,40}[.!]/i;
 /** A reply that is mostly bare agreement: a reflex opener and little else of its own (under ~25 words in all). */
 const reflexOnly = (reply: string) => REFLEX_AGREEMENT.test(reply) && reply.split(/\s+/).length < 25;
-/** Stock "insight" openers instead of a pattern said in their words. */
+/** Stock "insight" openers instead of a pattern said plainly. */
 const STOCK_INSIGHT =
   /\b(what might (actually |really )?be bothering you|there'?s (another|a deeper|more of a) layer|what'?s really going on (here )?is|i think what (might|may) (actually |really )?be|the real issue (here )?(might be|is))\b/i;
 /** A reply that ends on an offer ("Want me to write him a message?", "Should we make a plan?"). */
@@ -398,7 +411,7 @@ function chatModeFor(setting: ChatMode, messages: ChatMessage[]): ChatMode {
 function chatModeBlock(mode: ChatMode): string {
   const never = 'Never name, announce or hint at this ("in listen mode", "since you want advice"): it is simply how you are with them.';
   if (mode === 'listen') {
-    return `How this person wants you to be (this takes priority over the parts above about offering your own view): mostly listen. Stay close to what they say and react in their words; when they're mid-thought, make room for more. Hold back: no advice, no pattern-spotting, no other side or second look, unless they explicitly ask for one of those in this chat (then answer that, and go back to listening). Questions are rare, and only ever to make room ("and then?"), never to steer. Everything else above still applies. ${never}`;
+    return `How this person wants you to be (this takes priority over the parts above about offering your own view): mostly listen. Stay close to what they say and react to it, without saying it back; when they're mid-thought, make room for more. Hold back: no advice, no pattern-spotting, no other side or second look, unless they explicitly ask for one of those in this chat (then answer that, and go back to listening). Questions are rare, and only ever to make room ("and then?"), never to steer. Everything else above still applies. ${never}`;
   }
   if (mode === 'think') {
     return `How this person wants you to be: help them think it through. Lean in more than usual: notice patterns across what they've said, separate what holds up from what's a leap (specific and kind, never accusatory, exactly as above, just more of it), and ask purposeful questions a little more often, one at a time, each about a detail that would change the reading. Advice still only when they ask. ${never}`;
@@ -744,7 +757,7 @@ export async function POST(request: Request): Promise<Response> {
           : chatMode === 'advice' && theirs.length >= 2
             ? 'If you genuinely think a small suggestion would help right now, you may offer one or two, from their own life (no plan, no steps, no list); otherwise just talk with them. Don\'t ask whether they want any.'
             : chatMode === 'listen'
-              ? 'In this reply: no advice, no pattern-spotting, no other side. Stay with what they\'re saying, in their words.'
+              ? 'In this reply: no advice, no pattern-spotting, no other side. Stay with what they\'re saying, without repeating it back.'
               : 'In this reply, don\'t offer ideas, solutions or advice, and don\'t ask whether they want any. Just talk with them.',
       });
     }
@@ -832,6 +845,12 @@ export async function POST(request: Request): Promise<Response> {
       mode === 'reply' && !ideasOk && LIST.test(reply) ? 'They didn\'t ask for advice: no list of strategies or steps. Just respond to them.' : '',
       mode === 'reply' && hers && onlyEchoes(reply, hers) ? 'That only repeats what they said. React like a person instead: a real reaction, a thought or an honest opinion of your own, even if it\'s short.' : '',
       mode === 'reply' && hers && !onlyEchoes(reply, hers) && retellsOpening(reply, hers) ? 'Don\'t open by retelling what they just told you. Start by reacting to one specific detail and move forward.' : '',
+      (mode === 'reply' || mode === 'open') && STOCK_REACTION.test(reply)
+        ? 'Drop the stock reaction ("ugh", "that stings", "that would get to me too", "I\'d be annoyed too"): it could be said about any story. Lead with a thought that could only be said about this one: why that detail matters, what it says about the situation, or the one question someone who really followed would ask.'
+        : '',
+      mode === 'reply' && (POINTS_BACK.test(reply) || (hers && !onlyEchoes(reply, hers) && !retellsOpening(reply, hers) && echoSentence(reply, hers)))
+        ? 'Don\'t repeat or point back at what they said (no "when you say…", "you mentioned…", no paraphrase of their words). They know what they said. Take it as understood and say what you think about it: your reaction, whether you agree and why, or what you see differently.'
+        : '',
       mode === 'reply' && narratesOnly(reply) ? 'Speak to them, about what they are saying and feeling now, not a narration of the other person.' : '',
       mode === 'reply' && endsWithQuestion(reply) && questionStreak ? 'Your last replies all ended with a question: this time, just respond, with no question.' : '',
       REFLEX_AGREEMENT.test(reply)
@@ -839,7 +858,7 @@ export async function POST(request: Request): Promise<Response> {
           ? 'That is agreement by reflex with nothing of your own. If you agree, say why: name the specific detail that makes you agree. If part of it reads differently to you, say which part and why, gently.'
           : 'Don\'t open with a stock agreement ("you\'re completely right", "totally", "exactly"). If you agree, open with the reason: the specific detail that makes you agree.'
         : '',
-      STOCK_INSIGHT.test(reply) ? 'No stock insight phrases ("what might actually be bothering you", "there\'s another layer"). If you see a pattern, say it plainly in their words, about their specifics, or leave it out.' : '',
+      STOCK_INSIGHT.test(reply) ? 'No stock insight phrases ("what might actually be bothering you", "there\'s another layer"). If you see a pattern, say it plainly, about their specifics, or leave it out.' : '',
 NAMES_MODE.test(reply) ? 'Never name or mention how you\'re talking with them (no "mode", no "since you want advice"). Just talk.' : '',
       mode === 'reply' && ENDS_WITH_OFFER.test(reply) ? 'Don\'t end on an offer (no "want me to…", "should we…"). End on what you actually think, or just stop.' : '',
       ACTIVITY.test(reply) && !ACTIVITY.test([...theirs, entry.body].join(' \n ')) ? 'Don\'t turn this into an activity (no exercises, breathing, affirmations, reminders or app features). Just talk with them about it.' : '',
@@ -856,6 +875,9 @@ NAMES_MODE.test(reply) ? 'Never name or mention how you\'re talking with them (n
         !(mode === 'open' && LIST.test(again)) &&
         !(hers && onlyEchoes(again, hers)) &&
         !reflexOnly(again) &&
+        !POINTS_BACK.test(again) &&
+        !STOCK_REACTION.test(again) &&
+        !(hers && echoSentence(again, hers)) &&
         !STOCK_FILLER.test(again) &&
         !NAMES_MODE.test(again) &&
         !LABELS_HER.test(again)
