@@ -3,6 +3,7 @@
   chat page; nothing here saves it. Only a summary the person confirms is saved (see saveTalkSummary).
 */
 
+import { loadSettings } from './settings';
 import { formatLongDay, todayKey, type TalkSummary, type TranscriptLine } from './journal';
 import { downloadFile } from './backup';
 
@@ -108,6 +109,7 @@ export async function askCompanion(
         messages,
         ...(mode === 'open' && opening ? opening : {}),
         ...(memory?.notes.length ? { memories: memory.notes } : {}),
+        chatMode: loadSettings().chatMode, // the standing Chat mode preference (what they say in a chat still wins)
         ...(mode === 'summary' && memory?.proposeNotes ? { proposeNotes: true } : {}),
       }),
       signal,

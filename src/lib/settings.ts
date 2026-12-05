@@ -4,6 +4,10 @@ export const PET_KINDS = ['hippo', 'cat', 'platypus', 'panda', 'dog'] as const;
 export type PetKind = (typeof PET_KINDS)[number];
 export type Companion = PetKind | 'none';
 
+/** How the Talk about this companion talks with me (a standing preference; a chat can override it for itself). */
+export const CHAT_MODES = ['talk', 'listen', 'think', 'advice'] as const;
+export type ChatMode = (typeof CHAT_MODES)[number];
+
 export type AppSettings = {
   companion: Companion;
   petName: string;
@@ -13,6 +17,8 @@ export type AppSettings = {
   userName: string;
   /** Companion memory: off unless I turn it on. When off, notes are kept but never used or proposed. */
   companionMemory: boolean;
+  /** Talk about this: Chat mode ('talk' = Just talk, the default). */
+  chatMode: ChatMode;
   /** My Life "About me": birthday as "MM-DD" (no year), or '' if not set. */
   birthday: string;
   /** My Life "About me": the year I was born (optional, only kept with a birthday), or null if not set. */
@@ -120,6 +126,7 @@ const DEFAULTS: AppSettings = {
   readLessons: [],
   userName: '',
   companionMemory: false,
+  chatMode: 'talk',
   birthday: '',
   birthYear: null,
   aboutMe: '',
@@ -155,6 +162,7 @@ export function normalizeSettings(value: unknown): AppSettings {
       : [],
     userName: typeof parsed.userName === 'string' ? parsed.userName.slice(0, USER_NAME_MAX) : DEFAULTS.userName,
     companionMemory: parsed.companionMemory === true, // only ever on by my own choice
+    chatMode: CHAT_MODES.includes(parsed.chatMode as ChatMode) ? (parsed.chatMode as ChatMode) : 'talk', // never touched: Just talk
     birthday: isBirthday(parsed.birthday) ? parsed.birthday : '',
     birthYear: isBirthday(parsed.birthday) && isBirthYear(parsed.birthYear, parsed.birthday) ? parsed.birthYear : null,
     aboutMe: typeof parsed.aboutMe === 'string' ? parsed.aboutMe.slice(0, ABOUT_ME_MAX) : '',

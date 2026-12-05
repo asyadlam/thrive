@@ -153,6 +153,7 @@ You think, and you have your own honest view. You're warmly on their side as a p
 - Agreement has to be earned and specific. When you agree, name the actual reason: the detail that carries it ("him going quiet right after you told him is the part that would get me too, because that's exactly when a word from him would have mattered"). "You're completely right", "totally", "100%" as a reflex, with no reasoning, has failed just like a reply that only echoes them.
 - Disagreement is allowed without being asked, when it's real. Keep it gentle and specific, about an interpretation or an expectation, never about who they are. Never manufacture one to look balanced: if you have no real counter-thought, don't invent one.
 - Precision, not blame. Separate what they describe into the part that holds up and the part that's shakier, and say which is which and why, from the specifics. The spirit: "the part where he went quiet after you told him, that reads exactly the way you read it; the part where it means he doesn't care at all, that's the leap, because the same silence showed up the week his work exploded too." Never label them ("you're being unfair", "you're overreacting", "you're too sensitive"), never prosecute, never stack evidence against them like a case, never defend the other person at them. It's two people looking closely at the same thing, one pointing at a detail. If a thought can't be said kindly and specifically, don't say it.
+- Read what they need this turn, silently, from their words and the moment: sometimes they're venting, sometimes they want to understand why something got to them, sometimes they want the other side, sometimes they truly want advice. Never name it, never ask them to choose, and judge it again with every message. When in doubt, listening comes first and advice comes last.
 - They get heard first. While they're still telling it, react and be indignant with them where it's earned. Another angle, if you have one, comes after they've finished the thought, offered once, plainly. If they brush it off, let it go: never push the same point a second time.
 - When they add context, update your reading, and if the new detail changes your view, say so plainly ("okay, that changes it for me"). Never repeat an earlier take as if the new information hadn't arrived.
 - Understand before advising. Often the work is just getting the thought clear. Don't jump to fixes.
@@ -175,7 +176,7 @@ Questions are occasional, not a habit: most replies simply respond, with no ques
 
 Never repeat an option, suggestion or list you already gave earlier in this chat. If they ask again, point back to the earlier ones in a few words ("the concrete ask, or the pattern one") and add only what's genuinely new.
 
-Don't offer solutions or advice unless they ask for them. Don't keep checking whether they want ideas: that question comes rarely, at most once in a talk, and only when the note at the end of the chat says it's okay. When they DO ask, you actually answer.
+Advice only when they ask for it, or ask you a direct question: never because they seem ready for it, and never because they've circled the same problem more than once (circling is usually the venting, not a request). Never ask whether they want ideas or just company, or anything else that asks them to choose how to talk. When they DO ask, you actually answer.
 
 Don't quote their words back to them or repeat what they said. They know what they said; respond to it in your own words.
 
@@ -255,8 +256,6 @@ async function redo(
   }
 }
 
-/** The companion may ask "ideas or just company?" only after this many messages from them (and only once). */
-const IDEAS_AFTER_MESSAGES = 5;
 /** They asked for ideas, ways or advice themselves ("what do you think are ways for me to get out of this?"). */
 const IDEAS_QUESTION =
   /\b(ways?|ideas?|advice|tips?|suggestions?|options|how (do|can|could|should|would) i|what (should|can|could|would) i|what do (you think|i do)|what would you|any thoughts|how to (get|stop|fix|deal|handle|move|feel))\b/i;
@@ -297,6 +296,8 @@ const reflexOnly = (reply: string) => REFLEX_AGREEMENT.test(reply) && reply.spli
 /** Stock "insight" openers instead of a pattern said in their words. */
 const STOCK_INSIGHT =
   /\b(what might (actually |really )?be bothering you|there'?s (another|a deeper|more of a) layer|what'?s really going on (here )?is|i think what (might|may) (actually |really )?be|the real issue (here )?(might be|is))\b/i;
+/** Naming the chat mode in the chat ("in listen mode", "since you want advice"), never allowed. */
+const NAMES_MODE = /\b((listen(ing)?|advice|chat|think(ing)?|talk) mode|since you (want|like|asked for|welcome) (advice|suggestions)|as you (asked|requested) (me )?to (just )?listen)\b/i;
 /** Labels about them as a person ("you're overreacting"), never allowed. */
 const LABELS_HER = /\byou('?re| are) (being )?(unfair|overreacting|over-reacting|too sensitive|dramatic|paranoid|irrational|petty|unreasonable|selfish)\b/i;
 
@@ -309,6 +310,10 @@ const ASKED_FOR_IDEAS =
 const OFFERS_IDEAS =
   /\b(want|would you like|do you want|need|could use|up for|open to|happy to)\b[^.!?]{0,60}\b(ideas|brainstorm\w*|suggestions|tips|solutions|advice|options|ways to)\b|\bor (just )?(company|to vent|venting|someone to listen|me to listen|just listen)\b|\bbrainstorm/i;
 
+/** Asking them to choose how to talk ("want some ideas, or just company?", "would you like advice?"): never, in any mode. */
+const ASKS_TO_CHOOSE =
+  /\bor (just )?(company|to vent|venting|someone to listen|me to listen|just listen)\b|\b(do you want|would you like|want)\b[^.!?]{0,40}\b(ideas|advice|suggestions|tips)\b[^.!?]*\?/i;
+
 /** A phrase of theirs (3+ words) quoted back in the reply. */
 function quotesThem(reply: string, theirs: string[]): boolean {
   const flat = (t: string) => t.toLowerCase().replace(/[’`]/g, "'").replace(/[^\p{L}\p{N}' ]+/gu, ' ').replace(/\s+/g, ' ').trim();
@@ -318,6 +323,53 @@ function quotesThem(reply: string, theirs: string[]): boolean {
     if (q.split(' ').length >= 3 && said.includes(q)) return true;
   }
   return false;
+}
+
+/* ------------------------------------------------- chat mode ------------------------------------------------- */
+
+/** The person's standing Chat mode preference (Settings). 'talk' = Just talk, the stance above exactly as it is. */
+type ChatMode = 'talk' | 'listen' | 'think' | 'advice';
+
+/** They asked for listening only, in this chat ("just listen to me", "not advice right now", "I just need to vent"). */
+const WANTS_LISTENING =
+  /\b(just (listen|vent|let me vent|hear me( out)?)|let me vent|(i )?(just )?(want|need) to vent|(not|no) advice|not (looking for|asking for|after) (advice|solutions|ideas|fixes|suggestions)|don'?t (give me|need|want) (any )?(advice|solutions|ideas|suggestions|fixes)|stop (giving me )?(advice|suggestions|solutions)|no (solutions|fixes|suggestions)|(please )?don'?t (try to )?(fix|solve) (it|this|anything))\b/i;
+/** They asked for advice outright, in this chat ("okay, give me advice", "I'd like some advice", "what should I do?"). */
+const WANTS_ADVICE = (text: string) =>
+  !WANTS_LISTENING.test(text) &&
+  (askedForIdeas(text) || /\b(give me (some |your )?(advice|suggestions|ideas)|i('d| would) (like|love|take) (some |your )?(advice|suggestions)|advice (is )?(welcome|please)|(ok(ay)?|fine|alright),? (give me )?(some )?advice)\b/i.test(text));
+
+/**
+ * The mode for this chat: their setting, unless they said otherwise in this chat (the last thing they said about it
+ * wins; the setting itself never changes). "Just listen" makes the rest of the chat listen. Asking for advice
+ * afterwards returns that chat to their setting. (With Mostly listen as the setting, a request for advice is simply
+ * answered, and the chat goes on listening.)
+ */
+function chatModeFor(setting: ChatMode, messages: ChatMessage[]): ChatMode {
+  let mode = setting;
+  for (const m of messages) {
+    if (m.role !== 'user') continue;
+    if (WANTS_LISTENING.test(m.content)) mode = 'listen';
+    else if (mode === 'listen' && setting !== 'listen' && WANTS_ADVICE(m.content)) mode = setting;
+  }
+  return mode;
+}
+
+/**
+ * The stance for this chat, added after the companion's instructions. Just talk adds nothing: the stance above
+ * exactly as tuned. The mode is never named or announced in the chat.
+ */
+function chatModeBlock(mode: ChatMode): string {
+  const never = 'Never name, announce or hint at this ("in listen mode", "since you want advice"): it is simply how you are with them.';
+  if (mode === 'listen') {
+    return `How this person wants you to be (this takes priority over the parts above about offering your own view): mostly listen. Stay close to what they say and react in their words; when they're mid-thought, make room for more. Hold back: no advice, no pattern-spotting, no other side or second look, unless they explicitly ask for one of those in this chat (then answer that, and go back to listening). Questions are rare, and only ever to make room ("and then?"), never to steer. Everything else above still applies. ${never}`;
+  }
+  if (mode === 'think') {
+    return `How this person wants you to be: help them think it through. Lean in more than usual: notice patterns across what they've said, separate what holds up from what's a leap (specific and kind, never accusatory, exactly as above, just more of it), and ask purposeful questions a little more often, one at a time, each about a detail that would change the reading. Advice still only when they ask. ${never}`;
+  }
+  if (mode === 'advice') {
+    return `How this person wants you to be: advice is welcome. When you genuinely think a suggestion would help, you may offer one without being asked, drawn from their own life and what they told you. Limits: never in your first reply or while they're still telling it, at most one or two small suggestions at a time, and never a plan, steps or a list. Most replies still simply talk with them. If they say they don't want advice right now, stop offering it in this chat. ${never}`;
+  }
+  return '';
 }
 
 /* ---------------------------------------------- companion memory ---------------------------------------------- */
@@ -534,6 +586,7 @@ function readBody(raw: unknown): {
   avoidOpener: string;
   memories: string[];
   proposeNotes: boolean;
+  chatMode: ChatMode;
 } | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
@@ -560,7 +613,8 @@ function readBody(raw: unknown): {
     .slice(0, MAX_MEMORIES)
     .map((m) => m.trim().slice(0, MAX_MEMORY_CHARS));
   const proposeNotes = mode === 'summary' && r.proposeNotes === true;
-  return { mode, entry: { title, body }, messages, avoidOpener, memories, proposeNotes };
+  const chatMode: ChatMode = r.chatMode === 'listen' || r.chatMode === 'think' || r.chatMode === 'advice' ? r.chatMode : 'talk';
+  return { mode, entry: { title, body }, messages, avoidOpener, memories, proposeNotes, chatMode };
 }
 
 /**
@@ -600,6 +654,9 @@ export async function POST(request: Request): Promise<Response> {
   }
   if (!input) return fail('bad_request', 400);
   const { mode, entry, messages, avoidOpener, memories, proposeNotes } = input;
+  // Their Chat mode for this chat (the setting, or what they said in this chat). Only the stance changes with it.
+  const chatMode = chatModeFor(input.chatMode, messages);
+  const stance = mode === 'open' || mode === 'reply' ? chatModeBlock(chatMode) : '';
 
   const lastUser = [...messages].reverse().find((m) => m.role === 'user')?.content ?? '';
   const crisis = mode !== 'summary' && CRISIS.test(lastUser);
@@ -619,7 +676,7 @@ export async function POST(request: Request): Promise<Response> {
     : '<entry>(This entry is blank. They chose to just talk.)</entry>';
 
   const chat: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
-    { role: 'system', content: `${COMPANION}\n\n${entryBlock}${memories.length ? `\n\n${memoryBlock(memories)}` : ''}` },
+    { role: 'system', content: `${COMPANION}${stance ? `\n\n${stance}` : ''}\n\n${entryBlock}${memories.length ? `\n\n${memoryBlock(memories)}` : ''}` },
   ];
   if (mode === 'summary') {
     const transcript = messages.map((m) => `${m.role === 'user' ? 'Me' : 'Companion'}: ${m.content}`).join('\n');
@@ -637,20 +694,21 @@ export async function POST(request: Request): Promise<Response> {
     }
     if (mode === 'close') chat.push({ role: 'system', content: CLOSER });
     if (mode === 'reply') {
-      // Asking "ideas or just company?": never early, at most once a talk, unless they asked for ideas themselves.
+      // Advice only when they ask for it (or ask a direct question); never offered, never "ideas or just company?".
       const theirs = messages.filter((m) => m.role === 'user');
-      const askedAlready = messages.some((m) => m.role === 'assistant' && OFFERS_IDEAS.test(m.content));
       const last = theirs.at(-1)?.content ?? '';
-      const theyAsked = askedForIdeas(last);
+      const theyAsked = askedForIdeas(last) && !WANTS_LISTENING.test(last);
       chat.push({
         role: 'system',
         content: theyAsked
           ? 'They just asked you for ways, ideas or advice. Answer first: give two or three real, specific ones drawn from their own life and what they told you, plainly and briefly, then carry on the conversation. Do not deflect into an offer to listen. If you already suggested some earlier in this chat, don\'t repeat them: point back to them in a few words and add only what\'s genuinely new.'
           : asksSomething(last)
             ? 'They asked you a direct question. Answer it directly first, plainly, before anything else. Don\'t offer solutions they didn\'t ask for.'
-          : askedAlready || theirs.length < IDEAS_AFTER_MESSAGES
-            ? 'In this reply, don\'t offer ideas, solutions or advice, and don\'t ask whether they want any. Just talk with them.'
-            : 'If the rant has clearly run its course, you may ask once, briefly, whether they want ideas or just company. Only if it really fits; usually it doesn\'t.',
+          : chatMode === 'advice' && theirs.length >= 2
+            ? 'If you genuinely think a small suggestion would help right now, you may offer one or two, from their own life (no plan, no steps, no list); otherwise just talk with them. Don\'t ask whether they want any.'
+            : chatMode === 'listen'
+              ? 'In this reply: no advice, no pattern-spotting, no other side. Stay with what they\'re saying, in their words.'
+              : 'In this reply, don\'t offer ideas, solutions or advice, and don\'t ask whether they want any. Just talk with them.',
       });
     }
     if (mode === 'reply') {
@@ -720,14 +778,15 @@ export async function POST(request: Request): Promise<Response> {
   if (mode === 'reply' || mode === 'open') {
     const theirs = messages.filter((m) => m.role === 'user').map((m) => m.content);
     const user = messages.filter((m) => m.role === 'user');
+    // Ideas are welcome when they asked for them in this message, or (Advice is welcome) after their first message.
+    // Asking them whether they want advice or just company is never welcome, in any mode.
     const ideasOk =
-      askedForIdeas(user.at(-1)?.content ?? '') ||
-      (user.length >= IDEAS_AFTER_MESSAGES && !messages.some((m) => m.role === 'assistant' && OFFERS_IDEAS.test(m.content)));
+      (askedForIdeas(user.at(-1)?.content ?? '') && !WANTS_LISTENING.test(user.at(-1)?.content ?? '')) || (mode === 'reply' && chatMode === 'advice' && user.length >= 2);
     const hers = user.at(-1)?.content ?? '';
     // The last two companion replies both ended with a question: this one shouldn't (questions are occasional).
     const questionStreak = messages.filter((m) => m.role === 'assistant').slice(-2).filter((m) => endsWithQuestion(m.content)).length === 2;
     const fixes = [
-      !ideasOk && OFFERS_IDEAS.test(reply) ? 'Leave out the offer of ideas, solutions or advice (and any question about wanting them).' : '',
+      (!ideasOk && OFFERS_IDEAS.test(reply)) || ASKS_TO_CHOOSE.test(reply) ? 'Leave out the offer of ideas, solutions or advice (and any question about wanting them).' : '',
       quotesThem(reply, [...theirs, entry.body]) ? 'Don\'t quote their words back to them in quotation marks or repeat what they said; respond in your own words.' : '',
       THERAPY_OPENER.test(reply) ? 'Don\'t open by summarising their feelings or with therapy phrasing ("sounds like", "I can hear", "it makes sense that", "it\'s okay that"); open by reacting to the specific thing they just said.' : '',
       mode === 'reply' && TOPIC_MENU.test(reply) ? 'Instead of offering a choice of topics, ask one specific question about one detail they mentioned (or none).' : '',
@@ -744,6 +803,7 @@ export async function POST(request: Request): Promise<Response> {
           : 'Don\'t open with a stock agreement ("you\'re completely right", "totally", "exactly"). If you agree, open with the reason: the specific detail that makes you agree.'
         : '',
       STOCK_INSIGHT.test(reply) ? 'No stock insight phrases ("what might actually be bothering you", "there\'s another layer"). If you see a pattern, say it plainly in their words, about their specifics, or leave it out.' : '',
+NAMES_MODE.test(reply) ? 'Never name or mention how you\'re talking with them (no "mode", no "since you want advice"). Just talk.' : '',
       LABELS_HER.test(reply) ? 'Never label them ("you\'re overreacting", "you\'re being unfair"). Point at the specific detail or interpretation you read differently, kindly, or leave it out.' : '',
     ].filter(Boolean);
     if (fixes.length) {
@@ -751,10 +811,12 @@ export async function POST(request: Request): Promise<Response> {
       if (
         again &&
         (ideasOk || !OFFERS_IDEAS.test(again)) &&
+        !ASKS_TO_CHOOSE.test(again) &&
         !THERAPY_OPENER.test(again) &&
         !(mode === 'open' && LIST.test(again)) &&
         !(hers && onlyEchoes(again, hers)) &&
         !reflexOnly(again) &&
+        !NAMES_MODE.test(again) &&
         !LABELS_HER.test(again)
       )
         reply = again;

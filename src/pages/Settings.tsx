@@ -13,11 +13,20 @@ import {
   USER_NAME_MAX,
   loadSettings,
   saveSettings,
+  type ChatMode,
   type AppSettings,
   type Companion,
 } from '../lib/settings';
 
 const OPTIONS: Companion[] = [...PET_KINDS, 'none'];
+
+/** Talk about this: the four Chat modes, as shown in Settings. */
+const CHAT_MODE_OPTIONS: { id: ChatMode; title: string; line: string }[] = [
+  { id: 'talk', title: 'Just talk', line: 'Your companion reads the moment and responds in the way that fits, like it does now.' },
+  { id: 'listen', title: 'Mostly listen', line: 'Your companion mostly listens and reacts. Fewer interpretations, no advice, no other perspectives unless you ask.' },
+  { id: 'think', title: 'Help me think it through', line: 'Your companion digs in more: patterns, distinctions, honest second looks, and more questions.' },
+  { id: 'advice', title: 'Advice is welcome', line: 'Your companion may offer suggestions when it thinks they would help, without waiting to be asked.' },
+];
 
 export default function Settings() {
   const [settings, setSettings] = useState<AppSettings>(loadSettings);
@@ -145,6 +154,27 @@ export default function Settings() {
         ) : (
           <p className="hint">Off: nothing is remembered or suggested, and any notes you saved earlier aren't used.</p>
         )}
+      </section>
+
+      <section className="card settings-section" aria-labelledby="chat-mode-heading">
+        <h2 id="chat-mode-heading" className="settings-heading">
+          Chat mode
+        </h2>
+        <p className="hint">How your companion talks with you. You can change this anytime.</p>
+        <div className="mode-options" role="radiogroup" aria-labelledby="chat-mode-heading">
+          {CHAT_MODE_OPTIONS.map((o) => {
+            const on = settings.chatMode === o.id;
+            return (
+              <button key={o.id} type="button" role="radio" aria-checked={on} className={`mode-option${on ? ' on' : ''}`} onClick={() => update({ chatMode: o.id })}>
+                <span className="mode-option-check" aria-hidden="true" />
+                <span className="mode-option-text">
+                  <span className="mode-option-title">{o.title}</span>
+                  <span className="mode-option-line">{o.line}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </section>
 
       <section className="card settings-section" aria-labelledby="dreams-setting-heading">

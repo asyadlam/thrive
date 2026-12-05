@@ -2444,3 +2444,14 @@ html.page-shell.keyboard-open .bottom-nav { display: none; } /* and never pops u
 .kind-pill.nightmare { background: #DCC8D8; color: #5A3F55; }
 .subtitle .kind-pill { margin-left: 8px; }
 .kind-meta { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+/* Settings › Chat mode: four selectable rows, exactly one chosen. */
+.mode-options { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+.mode-option { display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 12px 14px; border: 1.5px solid var(--green-100); border-radius: 16px; background: #fff; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.mode-option.on { border-color: var(--green-500); background: #F3F8F2; }
+.mode-option:focus-visible { outline: 2px solid var(--green-500); outline-offset: 2px; }
+.mode-option-check { flex: none; width: 20px; height: 20px; margin-top: 1px; border-radius: 50%; border: 2px solid var(--green-300); background: #fff; }
+.mode-option.on .mode-option-check { border-color: var(--green-700); background: radial-gradient(circle, var(--green-700) 0 5px, #fff 5.5px); }
+.mode-option-text { display: flex; flex-direction: column; gap: 3px; }
+.mode-option-title { font-weight: 700; }
+.mode-option-line { font-size: 0.9rem; color: var(--ink-soft); line-height: 1.4; }
