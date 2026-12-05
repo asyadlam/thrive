@@ -2463,3 +2463,6 @@ html.page-shell.keyboard-open .bottom-nav { display: none; } /* and never pops u
 .journal-talk-label { margin: 0 0 8px; font-size: 0.85rem; font-weight: 700; color: var(--ink-soft); }
 .journal-talk .list-link { background: var(--inset); border: 0; border-radius: var(--row-radius); box-shadow: none; }
 .journal-talk .list-link:hover { background: #F4EEE3; }
+/* Dreams & Nightmares on the Journal tab: the same card as "Need to talk about it", with a lavender moon. */
+.dreams-card { margin-top: 28px; scroll-margin-top: 76px; }
+.dreams-icon { background: #F2EFF8; color: #76669F; }
