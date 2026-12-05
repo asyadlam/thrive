@@ -111,9 +111,21 @@ export type HealthDay = {
    * uses it so a removal travels too, instead of the other device's older copy bringing the item back.
    */
   removedIds?: string[];
+  /**
+   * Ask Thrive's working memory for this day: its last few recordings (what was said, what it did), newest last.
+   * Only for sorting follow-ups ("you forgot one", "add that to tomorrow too"); never shown, never copied anywhere.
+   */
+  askLog?: AskLogEntry[];
   createdAt: string;
   updatedAt: string;
 };
+
+/** One Ask Thrive recording in the day's working memory. */
+export type AskLogEntry = { id: string; at: string; said: string; did: string };
+/** How many recordings the working memory keeps (the newest ones). */
+export const ASK_LOG_MAX = 8;
+const ASK_SAID_MAX = 600;
+const ASK_DID_MAX = 600;
 
 /**
  * What a day editor saves. `stretch` and `todos` are optional: an editor that doesn't show them (the Health
@@ -160,9 +172,12 @@ export const isEmptyDay = (d: HealthDraft) =>
 export const getHealthDay = (date: string) => idbGet<HealthDay>(HEALTH_STORE, healthId(date));
 
 /** Logged days, newest first. */
-export async function listHealthDays(): Promise<HealthDay[]> {
+export async function listHealthDays(opts: { withWorkingMemoryOnly?: boolean } = {}): Promise<HealthDay[]> {
   const all = await idbGetAll<HealthDay>(HEALTH_STORE);
-  return all.sort((a, b) => b.date.localeCompare(a.date));
+  // A day that holds only Ask Thrive's working memory has nothing logged: it's left out of every list and count
+  // (backups ask for it, so the memory travels with the day's data).
+  const shown = opts.withWorkingMemoryOnly ? all : all.filter(hasLoggedData);
+  return shown.sort((a, b) => b.date.localeCompare(a.date));
 }
 
 /**
@@ -180,12 +195,17 @@ export async function saveHealthDay(date: string, draft: HealthDraft, existing?:
       intention: draft.intention ?? current?.intention ?? '',
     };
   }
+  // Ask Thrive's working memory for the day is kept through every save (it isn't part of the draft).
+  const before = existing ?? (await getHealthDay(date));
+  const askLog = before?.askLog?.length ? { askLog: before.askLog } : {};
   if (isEmptyDay(draft)) {
-    if (existing || (await getHealthDay(date))) await idbDelete(HEALTH_STORE, healthId(date));
+    if (askLog.askLog) {
+      const t = now();
+      await idbPut(HEALTH_STORE, { ...emptyRecord(date, before?.createdAt ?? t), ...askLog, updatedAt: t });
+    } else if (before) await idbDelete(HEALTH_STORE, healthId(date));
     return null;
   }
   // Foods and to-dos that were on this day and aren't any more: remembered, so sync doesn't bring them back.
-  const before = existing ?? (await getHealthDay(date));
   const keepIds = new Set([...draft.foods, ...(draft.todos ?? [])].map((x) => x.id));
   const gone = [...(before?.foods ?? []), ...(before?.todos ?? [])].map((x) => x.id).filter((id) => !keepIds.has(id));
   const removedIds = [...new Set([...(before?.removedIds ?? []), ...gone])].filter((id) => !keepIds.has(id)).slice(-REMOVED_IDS_MAX);
@@ -204,11 +224,49 @@ export async function saveHealthDay(date: string, draft: HealthDraft, existing?:
     ...(draft.todos && draft.todos.length ? { todos: draft.todos } : {}),
     ...(draft.intention?.trim() ? { intention: draft.intention.trim().slice(0, INTENTION_MAX) } : {}),
     ...(removedIds.length ? { removedIds } : {}),
+    ...askLog,
     createdAt: existing?.createdAt ?? t,
     updatedAt: t,
   };
   await idbPut(HEALTH_STORE, day);
   return day;
+}
+
+/** A day record with nothing logged (holds only Ask Thrive's working memory). */
+const emptyRecord = (date: string, createdAt: string): HealthDay => ({
+  id: healthId(date),
+  date,
+  calories: null,
+  exercise: '',
+  steps: null,
+  water: 0,
+  meds: [],
+  createdAt,
+  updatedAt: createdAt,
+});
+
+/** True when a saved day has something actually logged (not only Ask Thrive's working memory). */
+export const hasLoggedData = (d: HealthDay) => !isEmptyDay(draftOf(d));
+
+/** Adds one recording to the day's Ask Thrive working memory, keeping the newest ASK_LOG_MAX. */
+export async function addAskLog(date: string, entry: AskLogEntry): Promise<void> {
+  const current = await getHealthDay(date);
+  const t = now();
+  const base = current ?? emptyRecord(date, t);
+  const clean: AskLogEntry = { id: entry.id, at: entry.at, said: entry.said.slice(0, ASK_SAID_MAX), did: entry.did.slice(0, ASK_DID_MAX) };
+  await idbPut(HEALTH_STORE, { ...base, askLog: [...(base.askLog ?? []), clean].slice(-ASK_LOG_MAX), updatedAt: t });
+}
+
+/** Takes one recording out of the day's working memory (Undo). Nothing happens if it isn't there. */
+export async function removeAskLog(date: string, id: string): Promise<void> {
+  const current = await getHealthDay(date);
+  if (!current?.askLog?.some((e) => e.id === id)) return;
+  const askLog = current.askLog.filter((e) => e.id !== id);
+  const next: HealthDay = { ...current, updatedAt: now() };
+  if (askLog.length) next.askLog = askLog;
+  else delete next.askLog;
+  if (!askLog.length && !hasLoggedData(next)) await idbDelete(HEALTH_STORE, healthId(date));
+  else await idbPut(HEALTH_STORE, next);
 }
 
 /**
@@ -290,6 +348,14 @@ export function healthDayFromBackup(raw: unknown): HealthDay | null {
     ...(d.stretch === true ? { stretch: true } : {}),
     ...(typeof d.intention === 'string' && d.intention.trim() ? { intention: d.intention.trim().slice(0, INTENTION_MAX) } : {}),
     ...(todos.length ? { todos } : {}),
+    ...(Array.isArray(d.askLog) && d.askLog.length
+      ? {
+          askLog: d.askLog
+            .filter((e): e is AskLogEntry => !!e && typeof e.id === 'string' && typeof e.at === 'string' && typeof e.said === 'string' && typeof e.did === 'string')
+            .map((e) => ({ id: e.id.slice(0, 80), at: isIsoTime(e.at) ? e.at : created, said: e.said.slice(0, ASK_SAID_MAX), did: e.did.slice(0, ASK_DID_MAX) }))
+            .slice(-ASK_LOG_MAX),
+        }
+      : {}),
     ...(Array.isArray(d.removedIds) && d.removedIds.length
       ? { removedIds: d.removedIds.filter((x): x is string => typeof x === 'string').map((x) => x.slice(0, 80)).slice(-REMOVED_IDS_MAX) }
       : {}),

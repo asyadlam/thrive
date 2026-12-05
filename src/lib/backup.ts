@@ -134,7 +134,7 @@ export async function buildBackup(): Promise<Backup> {
     settingsUpdatedAt: getSettingsUpdatedAt(),
     deleted: readTombstones(),
     entries: (await listAllEntries()).map((e) => (e.type === 'talk' ? withSummaryList(e) : e)), // summaries as a list
-    health: await listHealthDays(),
+    health: await listHealthDays({ withWorkingMemoryOnly: true }), // with Ask Thrive's working memory
     medications: await listMedications(),
     foodMemory: await listSavedFoods(),
     dreams: (await listAllEntries('dreams')).map((e) => (e.type === 'talk' ? withSummaryList(e) : e)),

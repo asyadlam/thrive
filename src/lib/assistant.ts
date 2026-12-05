@@ -6,12 +6,12 @@
 */
 import { isValidDayKey } from './calendar';
 import { ONE_YEAR_DAYS, daysBetween, fullDate, resolvePastDate, resolveSpokenDate } from './spokenDate';
-import { beginUndo, endUndo, noteCreated, noteRecord, type UndoSnapshot } from './undo';
+import { amendUndo, beginUndo, endUndo, noteCreated, noteRecord, type UndoSnapshot } from './undo';
 import { closest, kShorthand, likeness, negated, numbersIn, ordinal, spelledAlike } from './voiceText';
-import { FOOD_MEMORY_STORE, MEDICATIONS_STORE } from './db';
+import { FOOD_MEMORY_STORE, HEALTH_STORE, MEDICATIONS_STORE } from './db';
 import { findSavedFood, listSavedFoods, saveFood, type SavedFood } from './foodMemory';
-import { LIMITS, MOODS, getQuickEntry, todayKey, type Mood } from './journal';
-import { INTENTION_MAX, MED_NAME_MAX, MED_TIMING_MAX, addMedication, getHealthDay, listMedications, type FoodLog, type Medication } from './health';
+import { LIMITS, MOODS, getQuickEntry, newId, todayKey, type Mood } from './journal';
+import { INTENTION_MAX, MED_NAME_MAX, MED_TIMING_MAX, addAskLog, addMedication, getHealthDay, healthId, listMedications, type FoodLog, type Medication } from './health';
 import { notifyDataChanged } from './dataEvents';
 import {
   addFood,
@@ -141,7 +141,30 @@ export type AssistantResult = {
   lang: string;
   /** How long the sorting request took (ms), for the timing line in the console. */
   sortMs: number;
+  /** This recording's entry in the day's working memory, so Undo can take it out too. */
+  logged: { date: string; id: string } | null;
 };
+
+/** "14:02" for a moment, on this device's clock. */
+const clockTime = (iso: string) => {
+  const d = new Date(iso);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+
+/**
+ * Ask Thrive's own last few recordings today (what was said, what it did), newest last: compact lines for the
+ * RECENT CONTEXT block, so follow-ups like "you forgot one" or "add that to tomorrow too" can be understood.
+ */
+async function recentContext(): Promise<{ time: string; said: string; did: string }[]> {
+  const log = (await getHealthDay(todayKey()).catch(() => undefined))?.askLog ?? [];
+  return log.map((e) => ({ time: clockTime(e.at), said: e.said.slice(0, 300), did: e.did.slice(0, 400) }));
+}
+
+/** One line saying what a recording did, from its confirmations: "Added Edamame 150 kcal est.; Copied 3 to-dos…". */
+function didLine(lines: string[]): string {
+  const parts = lines.map((l) => l.replace(/\s+/g, ' ').trim().replace(/[.!]+$/, '')).filter(Boolean);
+  return (parts.join('; ') || 'nothing').slice(0, 600);
+}
 
 /** Letters and digits only, for "is this already in the note?" checks. */
 const wordsOnly = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
@@ -189,6 +212,7 @@ export async function askAssistant(
   const latestWords = chat.at(-1)?.content ?? '';
   const quoted = `“${str(latestWords, 120)}${latestWords.length > 120 ? '…' : ''}”`;
   const { context, medications, known, foodNames } = await buildContext(page, day, recent);
+  (context as Record<string, unknown>).recentContext = await recentContext();
   let res: Response;
   const askedAt = Date.now();
   try {
@@ -270,6 +294,20 @@ export async function askAssistant(
   if (say) lines.push(say); // the question it needs answered, or a problem to explain
   if (!lines.length && !held) lines.push(latest.trim() ? `Couldn’t place: “${str(latest, 200)}”` : 'Sorry, I didn’t catch that. Could you say it another way?');
 
+  // This recording goes into today's working memory (what was said, what was done), for the next ones' follow-ups.
+  // When it changed something, Undo takes the memory entry back out with the rest.
+  let logged: AssistantResult['logged'] = null;
+  try {
+    const entry = { id: `ask-${newId()}`, at: new Date().toISOString(), said: latest.trim(), did: didLine(lines) };
+    const logDay = todayKey();
+    const write = () => addAskLog(logDay, entry);
+    if (undo) await amendUndo(undo, HEALTH_STORE, healthId(logDay), write);
+    else await write();
+    logged = { date: logDay, id: entry.id };
+  } catch (err) {
+    console.warn('[Ask Thrive] could not note this recording for follow-ups', err);
+  }
+
   let question = asking ? say : null;
   if (held && !question) {
     question = needMoodLine(held.date);
@@ -283,7 +321,7 @@ export async function askAssistant(
     shown = await translateLines(english, lang, signal);
     if (question) question = shown[english.indexOf(question)] ?? question;
   }
-  return { lines: shown, question, held, undo, recent: run.touched.length ? run.touched : null, lang, sortMs };
+  return { lines: shown, question, held, undo, recent: run.touched.length ? run.touched : null, lang, sortMs, logged };
 }
 
 /** The confirmation lines in another language; the English lines if that doesn't work (they're never lost). */

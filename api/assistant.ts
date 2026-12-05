@@ -8,11 +8,13 @@
 
   Body (JSON):
     { messages: [{ role: 'user' | 'assistant', content: string }, ...],   (this chat only, newest last)
-      context: { page: string, today: 'YYYY-MM-DD', day: 'YYYY-MM-DD', days: {...}, medications: [...] } }
+      context: { page: string, today: 'YYYY-MM-DD', day: 'YYYY-MM-DD', days: {...}, medications: [...],
+                 recentContext: [{ time, said, did }, ...] } }   (Ask Thrive's own last few recordings today, newest last)
   Reply: { say: string, ask: boolean, actions: Action[], unplaced: string[], cannot: string[] }   or   { error: <code> } with a matching HTTP status.
 
-  The SORTING call (turning words into actions) uses OpenAI with CHAT_API_KEY, model SORT_MODEL (default
-  gpt-4o-mini: no thinking before it answers, so it's quick; set SORT_MODEL=gpt-5-mini to go back), still (the same Thrive key as
+  The SORTING call (turning words into actions) uses OpenAI with CHAT_API_KEY, model SORT_MODEL (default gpt-4o:
+  no thinking before it answers, so it's quick, and much better than the mini models at messy, natural,
+  corrected-mid-sentence speech; any other model can be set in Vercel without a code change), (the same Thrive key as
   Talk; CHAT_BASE_URL optional, default https://api.openai.com/v1), with a strict structured-output schema. Without
   CHAT_API_KEY it falls back to Groq (openai/gpt-oss-120b, TRANSCRIPTION_API_KEY) exactly as before, so a missing
   variable never breaks it. The small helper calls here (a backup food estimate, translating confirmations) stay on
@@ -37,8 +39,8 @@ const refusedSettings = new Set<string>();
 type Sorter = { name: 'openai' | 'groq'; baseUrl: string; model: string; apiKey: string };
 function sortingProvider(): Sorter {
   const key = (env.CHAT_API_KEY || '').trim();
-  // SORT_MODEL picks the model (default gpt-4o-mini, built for quick structured sorting; gpt-5-mini also works).
-  if (key) return { name: 'openai', baseUrl: (env.CHAT_BASE_URL || 'https://api.openai.com/v1').trim().replace(/\/+$/, ''), model: (env.SORT_MODEL || '').trim() || 'gpt-4o-mini', apiKey: key };
+  // SORT_MODEL picks the model (default gpt-4o: answers straight away, with strong understanding of natural speech).
+  if (key) return { name: 'openai', baseUrl: (env.CHAT_BASE_URL || 'https://api.openai.com/v1').trim().replace(/\/+$/, ''), model: (env.SORT_MODEL || '').trim() || 'gpt-4o', apiKey: key };
   return { name: 'groq', ...providerConfig() };
 }
 
@@ -186,6 +188,15 @@ VOICE MISTAKES — the words come from speech recognition, so:
 
 THE CHECKLIST — for EVERY message, go through every field and fill each one their words touch: Little sprout line, foods, steps, exercise, stretch, water, medications, to-dos, mood, note. One part can fill more than one field ("dance class was fun but my feet hurt" → exercise "Dance" AND that sentence in the note). Put a day's mood and note in ONE set_quick_entry.
 
+FOLLOW-UPS: the RECENT CONTEXT block (after the context) lists your own last few recordings today: what they said and what you did, newest last. Together with the page, it is how you understand a follow-up that points back at earlier ones:
+- "you forgot one", "you missed the dentist one", "there was one more": do the SAME kind of action as the recording it points at, for the part that was left out. Find that part on the page: e.g. after "move my to-dos from yesterday to today", "you forgot the dentist one" → move_todo of yesterday's dentist to-do to today (a ticked one included: they're asking for it by name).
+- "I also had a coffee", "and a banana": a new action of the same kind as the last one (add_food, normal FOOD rules).
+- "add that to tomorrow too", "do the same for yesterday", "same for tomorrow": repeat what the last recording did, with the same items, for the day they name. To-dos → add_todo for that day with the same words (one per to-do); foods → copy_food from the day they were logged to the day they name. Never undo or move what was already done.
+- "the other one", "no, I meant the second one", "not that one": they're correcting the last recording's choice. Use the page to find the one they mean (the other match, or the second in the list) and fix it with the matching correction action.
+- "that", "it", "this" still mean the newest matching item in "recent" (as in CORRECTIONS).
+- HONESTY: if a follow-up points at something that is in NEITHER the recent context NOR the page (an earlier recording that isn't there, "the other to-do" when there is no other one), don't guess and don't change anything for that part. Put the gap in "cannot", worded to follow "Couldn't do: ", e.g. "I don't have a note of another to-do from that recording" or "I don't have a note of a recording about tea today".
+- The recent context is working memory only: never copy it anywhere (not into the note, not into to-dos), and never redo actions just because they're listed there.
+
 Rules:
 - Account for everything: each part of what they said becomes an action, an "unplaced" item, a "cannot" item, or an answer in "say". Never silently leave a part out.
 - Never invent steps or water: only numbers they said.
@@ -278,6 +289,21 @@ function readBody(raw: unknown): { messages: ChatMessage[]; context: unknown } |
   if (messages.at(-1)?.role !== 'user') return null;
   if (!r.context || typeof r.context !== 'object') return null;
   return { messages, context: r.context };
+}
+
+/**
+ * RECENT CONTEXT: Ask Thrive's own last few recordings today, newest last, one compact line each (what they said,
+ * what was done). At most 8, each cut short, so the request stays small. Only text from the app's own log.
+ */
+function recentBlock(raw: unknown): string {
+  const list = Array.isArray(raw) ? raw.slice(-8) : [];
+  const lines = list.flatMap((r, i) => {
+    const e = (r ?? {}) as { time?: unknown; said?: unknown; did?: unknown };
+    if (typeof e.said !== 'string' || typeof e.did !== 'string') return [];
+    const time = typeof e.time === 'string' && /^\d{1,2}:\d{2}$/.test(e.time) ? e.time : '';
+    return [`${i + 1}. ${time ? `${time} · ` : ''}said: "${e.said.slice(0, 300).replace(/"/g, "'")}" · did: ${e.did.slice(0, 400)}`];
+  });
+  return `RECENT CONTEXT (your own recordings today, newest last; the last line is the recording just before this one):\n${lines.length ? lines.join('\n') : '(none yet today)'}`;
 }
 
 /** The first {...} in a reply, parsed; null if there isn't a usable one. */
@@ -434,8 +460,10 @@ export async function POST(request: Request): Promise<Response> {
   const day = new Date().toISOString().slice(0, 10);
   if ((await countRequest(`assistant:${day}:${await hashIp(visitorIp(request), day)}`)) > DAILY_LIMIT) return fail('daily_limit', 429);
 
+  // The page as it is now, then (separately, compact) Ask Thrive's own last few recordings today.
+  const { recentContext, ...page } = input.context as Record<string, unknown>;
   const chat = [
-    { role: 'system', content: `${INSTRUCTIONS}\n\n<context>\n${JSON.stringify(input.context).slice(0, 60_000)}\n</context>` },
+    { role: 'system', content: `${INSTRUCTIONS}\n\n<context>\n${JSON.stringify(page).slice(0, 60_000)}\n</context>\n\n${recentBlock(recentContext)}` },
     ...input.messages,
   ];
   const sorter = sortingProvider();
@@ -448,7 +476,7 @@ export async function POST(request: Request): Promise<Response> {
       ? /^(gpt-5|o\d)/i.test(sorter.model)
         ? // a reasoning model: a little thinking, and room for it on top of the reply
           { temperature: 0, reasoning_effort: 'low', max_completion_tokens: 8000, response_format: { type: 'json_schema', json_schema: REPLY_SCHEMA } }
-        : // gpt-4o-mini and the like: no reasoning settings at all, it answers straight away
+        : // gpt-4o (and gpt-4o-mini): no reasoning settings at all, it answers straight away
           { temperature: 0, max_completion_tokens: 4000, response_format: { type: 'json_schema', json_schema: REPLY_SCHEMA } }
       : { temperature: 0, reasoning_effort: 'low', max_completion_tokens: 5000, response_format: { type: 'json_object' }, ...(isGptOss ? { include_reasoning: false } : {}) };
   for (const p of refusedSettings) if (p.startsWith(`${sorter.model}:`)) delete settings[p.slice(sorter.model.length + 1)];

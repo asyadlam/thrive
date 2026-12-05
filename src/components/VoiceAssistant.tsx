@@ -8,6 +8,7 @@ import { getAssistantDay } from '../lib/assistantContext';
 import { INTERRUPTED_EMPTY_NOTE, INTERRUPTED_NOTE, MAX_RECORDING_MS, canDictate, keepScreenAwake, pickFormat, transcribe, watchForInterruption } from '../lib/dictation';
 import { closeMicrophone, micMessage, openMicrophone } from '../lib/microphone';
 import { todayKey } from '../lib/journal';
+import { removeAskLog } from '../lib/health';
 
 /** The assistant lives on Daily Sprout only (every day view of it); null on every other page. */
 export function mainPageName(pathname: string): string | null {
@@ -54,6 +55,8 @@ export default function VoiceAssistant() {
   const pending = useRef<{ chat: AssistantMessage[]; at: number; held: HeldEntry | null } | null>(null);
   // Undo for the most recent recording only (memory only; a new recording replaces it).
   const [undo, setUndo] = useState<UndoSnapshot | null>(null);
+  // Which working-memory entry that Undo belongs to (Undo takes it out of the recent log too).
+  const undoLogged = useRef<{ date: string; id: string } | null>(null);
   const undoTimer = useRef<number>();
   // What the most recent recording added or changed, so "that was two cookies" finds it.
   const recent = useRef<{ items: RecentItem[]; at: number }>({ items: [], at: 0 });
@@ -292,6 +295,7 @@ export default function VoiceAssistant() {
       // This recording's Undo replaces the last one; it stays until a while after the toasts have faded.
       window.clearTimeout(undoTimer.current);
       setUndo(result.undo);
+      undoLogged.current = result.undo ? result.logged : null;
       if (result.undo) {
         const longest = result.question ? QUESTION_MS : TOAST_MS;
         undoTimer.current = window.setTimeout(() => setUndo(null), longest + UNDO_AFTER_MS);
@@ -341,6 +345,10 @@ export default function VoiceAssistant() {
     setUndo(null);
     try {
       const { skipped } = await applyUndo(snapshot);
+      // That recording is gone from the working memory too (even if part of the day was left as it is).
+      const logged = undoLogged.current;
+      undoLogged.current = null;
+      if (logged) await removeAskLog(logged.date, logged.id).catch(() => undefined);
       recent.current = { items: [], at: 0 };
       pending.current = null;
       notifyDataChanged();

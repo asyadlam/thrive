@@ -41,6 +41,21 @@ export async function endUndo(): Promise<UndoSnapshot | null> {
   return { copies };
 }
 
+/**
+ * One more write that belongs to an already finished batch (e.g. Ask Thrive's working memory, written once the
+ * recording's lines are known): Undo then also puts this record back as it was before.
+ */
+export async function amendUndo(snapshot: UndoSnapshot, store: string, key: string, write: () => Promise<void>): Promise<void> {
+  let copy = snapshot.copies.find((c) => c.store === store && c.key === key);
+  if (!copy) {
+    const before = (await idbGet<unknown>(store, key)) ?? null;
+    copy = { store, key, before: before === null ? null : structuredClone(before) };
+    snapshot.copies.push(copy);
+  }
+  await write();
+  copy.after = structuredClone((await idbGet<unknown>(store, key)) ?? null);
+}
+
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 /**
