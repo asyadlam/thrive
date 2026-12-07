@@ -130,6 +130,19 @@ export default function TalkChatPage() {
     const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     const list = listRef.current;
     if (phase === 'chatting' && list) {
+      const row = list.lastElementChild as HTMLElement | null;
+      const end = list.scrollHeight - list.clientHeight;
+      // A reply just arrived: show it from its first line, so it can be read straight away instead of being
+      // scrolled past to its end. (A short reply fits on screen, so this is the bottom anyway.) Your own message
+      // and the "writing…" dots still go to the bottom.
+      if (!waiting && messages.at(-1)?.role === 'assistant' && row) {
+        const top = list.scrollTop + row.getBoundingClientRect().top - list.getBoundingClientRect().top - 8;
+        if (top < end - 4) {
+          list.scrollTo({ top: Math.max(0, top), behavior: reduce ? 'auto' : 'smooth' });
+          atBottom.current = false;
+          return;
+        }
+      }
       list.scrollTo({ top: list.scrollHeight, behavior: reduce ? 'auto' : 'smooth' });
       atBottom.current = true;
       return;
