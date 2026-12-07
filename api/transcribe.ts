@@ -395,6 +395,16 @@ const EXTENSIONS: Record<string, string> = {
   'video/mp4': 'mp4',
 };
 
+/** Spelling hint for Ask Thrive recordings (vocabulary only: no sentences someone might really say). */
+const ASSISTANT_HINT = 'Thrive, Daily Sprout, to-do list, to-dos, calories, protein, added sugar, Barebells, magnesium, December 31st, 12 glasses of water, 8,000 steps.';
+const squash = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+/** On silence or noise, a speech model can write its own hint back out; that is never what they said. */
+const echoesHint = (text: string) => {
+  const a = squash(text);
+  const h = squash(ASSISTANT_HINT);
+  return a.length >= 12 && (h.includes(a) || a.startsWith(h.slice(0, 24)));
+};
+
 export async function POST(request: Request): Promise<Response> {
   // 1. Only my own app
   if (!isFromMyApp(request)) return fail('forbidden', 403);
@@ -434,6 +444,9 @@ export async function POST(request: Request): Promise<Response> {
   // The transcription endpoint (never translation) and no "language": the speech model detects the language
   // spoken and writes it in that language. verbose_json adds the timing of each part, for pauses.
   upstream.append('response_format', 'verbose_json');
+  // Ask Thrive only: a short list of words it hears often, so the speech model writes "to-do", "Barebells" or
+  // "December 31st" the way the app expects. It is a spelling hint, not text to write; dictation is untouched.
+  if (raw) upstream.append('prompt', ASSISTANT_HINT);
   let res: Response;
   try {
     res = await fetch(`${provider.baseUrl}/audio/transcriptions`, {
@@ -452,7 +465,7 @@ export async function POST(request: Request): Promise<Response> {
     const data = (await res.json()) as { text?: unknown; segments?: unknown };
     const text = typeof data.text === 'string' ? data.text.trim() : '';
     // Ask Thrive sorts from the words as said: no formatting pass (it would only add waiting).
-    if (raw) return json({ text });
+    if (raw) return json({ text: echoesHint(text) ? '' : text });
     // The parts of the speech with the silence before each (only used to find long pauses).
     let spoken: Spoken[] | null = null;
     if (Array.isArray(data.segments)) {

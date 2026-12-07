@@ -209,6 +209,7 @@ export async function askAssistant(
   heldBefore: HeldEntry | null = null,
   recent: RecentItem[] = [],
 ): Promise<AssistantResult> {
+  screenIsToday = day === todayKey();
   const latestWords = chat.at(-1)?.content ?? '';
   const quoted = `“${str(latestWords, 120)}${latestWords.length > 120 ? '…' : ''}”`;
   const { context, medications, known, foodNames } = await buildContext(page, day, recent);
@@ -355,8 +356,17 @@ function dateOf(v: unknown): string | null {
   return diff <= 400 ? v : null;
 }
 
-/** "today", "tomorrow", or "Monday, November 23". */
+/**
+ * Whether the day on screen is the real today. What they SAY is read from the day on screen ("yesterday" = the day
+ * before the one they're looking at), so when they're looking at another day, a confirmation that said "today" or
+ * "tomorrow" by the real calendar would read as the wrong day. Then every confirmation names the day in full.
+ */
+let screenIsToday = true;
+const fullDay = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+
+/** "today", "tomorrow", or "Monday, November 23" (always the full day when they're on another day). */
 const onDay = (d: string) => {
+  if (!screenIsToday) return fullDay(d);
   const n = dayName(d);
   return ['Today', 'Tomorrow', 'Yesterday'].includes(n) ? n.toLowerCase() : n;
 };
@@ -645,6 +655,7 @@ async function runActions(
   /** "today, Thursday, November 26" / "tomorrow, Friday, November 27" / "Tuesday, December 15": always the full date. */
   const dateLabel = (d: string) => {
     const full = fullDate(d, realToday);
+    if (!screenIsToday) return full;
     return d === realToday ? `today, ${full}` : d === shiftDay(realToday, 1) ? `tomorrow, ${full}` : full;
   };
   /**
@@ -735,7 +746,7 @@ async function runActions(
     return date;
   };
   /** "today", "tomorrow", or the full date. */
-  const dayWords = (d: string) => (d === realToday ? 'today' : d === shiftDay(realToday, 1) ? 'tomorrow' : fullDate(d, realToday));
+  const dayWords = (d: string) => (!screenIsToday ? fullDate(d, realToday) : d === realToday ? 'today' : d === shiftDay(realToday, 1) ? 'tomorrow' : fullDate(d, realToday));
   /** The to-do(s) a name means ("the dentist one"): words in common, or a close spelling. */
   const namedTodos = (list: { id: string; text: string; done: boolean }[], spoken: string) => {
     const key = spoken.toLowerCase().replace(/\b(the|my|one|to-?do|thing)\b/g, ' ').replace(/[^\p{L}\p{N} ]+/gu, ' ').trim().replace(/\s+/g, ' ');
@@ -753,7 +764,7 @@ async function runActions(
     n > 1 ? ` (the most recent of ${n}, logged at ${timeOf(f.createdAt)}${date === realToday ? ' today' : ''})` : '';
   /** "same as yesterday" / "same as earlier today" / "same as on Monday, November 23". */
   const sameAs = (from: string) =>
-    from === shiftDay(day, -1) ? 'same as yesterday' : from === day ? 'same as earlier today' : `same as on ${fullDate(from, realToday)}`;
+    screenIsToday && from === shiftDay(day, -1) ? 'same as yesterday' : screenIsToday && from === day ? 'same as earlier today' : `same as on ${fullDate(from, realToday)}`;
   /** "both" / "all of them" / "all 3": every match, not only the newest. */
   const wantsAll = (v: unknown) => v === true || /\b(both|all of them|all the|every one|each of them|all \d+|all (two|three|four|five))\b/i.test(latest);
   /**
@@ -808,7 +819,7 @@ async function runActions(
   /** ", 2nd today" when the same food is on that day more than once (logged normally — people do eat twice). */
   const rep = (date: string, name: string) => {
     const n = repeats.get(`${date}|${foodKey(name)}`) ?? 0;
-    return n > 1 ? `, ${ordinal(n)} ${date === realToday ? 'today' : date === shiftDay(realToday, 1) ? 'for tomorrow' : `on ${dateLabel(date)}`}` : '';
+    return n > 1 ? `, ${ordinal(n)} ${screenIsToday && date === realToday ? 'today' : screenIsToday && date === shiftDay(realToday, 1) ? 'for tomorrow' : `on ${dateLabel(date)}`}` : '';
   };
   const repeats = new Map<string, number>();
   const countSame = async (date: string, name: string) => {
@@ -901,7 +912,7 @@ async function runActions(
           if (from === to) { out.push(`Couldn’t do: ${verb} the to-dos, because ${dayWords(to)} is the day they’re already on.`); break; }
           const all = a.which === 'all';
           const fromName = dayWords(from); // "today", "tomorrow" or the full date
-          const onFrom = from === realToday || from === shiftDay(realToday, 1) ? fromName : `on ${fromName}`;
+          const onFrom = screenIsToday && (from === realToday || from === shiftDay(realToday, 1)) ? fromName : `on ${fromName}`;
           const onSource = ((await getHealthDay(from))?.todos ?? []).filter((t) => t.text.trim());
           const named = str(a.text, 140);
           let picked = named ? namedTodos(onSource, named) : onSource.filter((t) => all || !t.done);
