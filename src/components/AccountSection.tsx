@@ -15,7 +15,7 @@ import {
   signUp,
   takeGoogleFailure,
 } from '../lib/cloud';
-import { AGE_CHECK_ERROR, AGE_CHECK_LABEL } from '../lib/legal';
+import { AGE_CHECK_ERROR, AGE_CHECK_LABEL, ageAlreadyConfirmed, rememberAgeConfirmed } from '../lib/legal';
 
 /**
  * The email + password form (Log in, or "New here? Create an account"). Used in Settings → Account and on the
@@ -28,10 +28,14 @@ export function AccountForm({ onSignedIn, googleBack = '/' }: { onSignedIn?: () 
   const [error, setError] = useState<string | null>(takeGoogleFailure);
 
   // The age and terms checkbox: needed to create an account and to continue with Google (not to log in with an email).
-  const [ageOk, setAgeOk] = useState(false);
+  // Shown only while creating an account (or the first time Google is used on a device), and remembered on this device after that.
+  const [confirmedBefore] = useState(ageAlreadyConfirmed);
+  const [ageOk, setAgeOk] = useState(confirmedBefore);
+  const [googleAsked, setGoogleAsked] = useState(false);
 
   async function continueWithGoogle() {
-    if (!ageOk) return setError(AGE_CHECK_ERROR);
+    if (!ageOk) return setGoogleAsked(true), setError(AGE_CHECK_ERROR);
+    rememberAgeConfirmed();
     setGoogle(true);
     setError(null);
     try {
@@ -76,6 +80,7 @@ export function AccountForm({ onSignedIn, googleBack = '/' }: { onSignedIn?: () 
     try {
       if (mode === 'signup') {
         const result = await signUp(formEmail, password);
+        rememberAgeConfirmed();
         setPassword('');
         if (result === 'confirm') {
           setMessage('Almost there: check your email for a link to confirm your account, then log in here.');
@@ -99,30 +104,32 @@ export function AccountForm({ onSignedIn, googleBack = '/' }: { onSignedIn?: () 
 
   return (
     <form className="account-form" onSubmit={(e) => void submit(e)} noValidate>
-      <div className="consent-block">
-        <label className="consent-row">
-          <input
-            type="checkbox"
-            checked={ageOk}
-            onChange={(e) => (setAgeOk(e.target.checked), setError(null))}
-            aria-describedby="consent-hint"
-          />
-          <span>
-            {AGE_CHECK_LABEL}{' '}
-            <a href="/privacy" target="_blank" rel="noopener noreferrer">
-              Privacy page
-            </a>{' '}
-            and{' '}
-            <a href="/terms" target="_blank" rel="noopener noreferrer">
-              Terms
-            </a>
-            .
-          </span>
-        </label>
-        <p id="consent-hint" className="hint">
-          Needed to create an account or continue with Google. Not needed to log in with your email.
-        </p>
-      </div>
+      {!confirmedBefore && (mode === 'signup' || googleAsked) && (
+        <div className="consent-block">
+          <label className="consent-row">
+            <input
+              type="checkbox"
+              checked={ageOk}
+              onChange={(e) => (setAgeOk(e.target.checked), setError(null))}
+              aria-describedby="consent-hint"
+            />
+            <span>
+              {AGE_CHECK_LABEL}{' '}
+              <a href="/privacy" target="_blank" rel="noopener noreferrer">
+                Privacy page
+              </a>{' '}
+              and{' '}
+              <a href="/terms" target="_blank" rel="noopener noreferrer">
+                Terms
+              </a>
+              .
+            </span>
+          </label>
+          <p id="consent-hint" className="hint">
+            Asked once, when you create an account.
+          </p>
+        </div>
+      )}
       <button type="button" className="google-btn" onClick={() => void continueWithGoogle()} disabled={google || busy}>
         <svg viewBox="0 0 48 48" aria-hidden="true" className="google-mark">
           <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />

@@ -12,3 +12,20 @@ export const MIN_AGE = 16;
 /** The words next to the sign-up checkbox, and what is said when it isn't ticked. */
 export const AGE_CHECK_LABEL = `I'm ${MIN_AGE} or older and I agree to the`;
 export const AGE_CHECK_ERROR = `Thrive accounts are for people ${MIN_AGE} and over.`;
+
+/** Set on this device once the box has been ticked and used, so it never has to be shown here again. */
+const AGE_OK_KEY = 'thrive.ageConfirmed';
+export function ageAlreadyConfirmed(): boolean {
+  try {
+    return localStorage.getItem(AGE_OK_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+export function rememberAgeConfirmed(): void {
+  try {
+    localStorage.setItem(AGE_OK_KEY, '1');
+  } catch {
+    /* it will simply be asked again */
+  }
+}
