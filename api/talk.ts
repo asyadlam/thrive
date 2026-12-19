@@ -143,7 +143,7 @@ const MAX_BODY_BYTES = 300 * 1024;
 const PROVIDER_TIMEOUT_MS = 45_000;
 
 /** While debugging: error replies also carry the provider's HTTP status and error code (never any text). */
-const DEBUG_PROVIDER_ERRORS = true;
+const DEBUG_PROVIDER_ERRORS = false;
 
 /* ---------------------------------------------- the companion ---------------------------------------------- */
 
