@@ -10,6 +10,7 @@
 */
 import type { Session, SupabaseClient } from '@supabase/supabase-js';
 import { buildBackup, checkBackup, type CheckedBackup } from './backup';
+import { deleteLocalDatabase } from './db';
 import { deviceId, deviceLabel, readBackupMeta } from './device';
 
 const URL = import.meta.env.VITE_SUPABASE_URL as string | undefined;
@@ -26,13 +27,14 @@ const WELCOME_KEY = 'thrive.welcomeChoice';
 const WELCOME_AGAIN_KEY = 'thrive.welcomeAgain';
 /** Fired to bring up the Welcome screen straight away (App listens for it). */
 export const WELCOME_EVENT = 'thrive:welcome';
-export type WelcomeReason = 'logout' | 'deleted';
+/** 'cleared' = the account was deleted AND this device's journal was cleared too. */
+export type WelcomeReason = 'logout' | 'deleted' | 'cleared';
 
 /** Why the Welcome screen is being shown again (null on a first open). */
 export function welcomeReason(): WelcomeReason | null {
   try {
     const v = localStorage.getItem(WELCOME_AGAIN_KEY);
-    return v === 'logout' || v === 'deleted' ? v : null;
+    return v === 'logout' || v === 'deleted' || v === 'cleared' ? v : null;
   } catch {
     return null;
   }
@@ -398,9 +400,11 @@ export async function uploadBackup(prep: PreparedBackup, seenAt: string | null, 
 
 /**
  * Permanently deletes this account and its cloud backup (done on the server by /api/delete-account, which checks
- * the login token and only deletes that user). The copy on this device stays. Afterwards this device is logged out.
+ * the login token and only deletes that user). The copy on this device stays, unless `clearDevice` is set (the person
+ * ticked "Also clear my journal from this device"); that runs only AFTER the account is really gone, and it can't
+ * undo the deletion if it fails (the account is deleted either way). Afterwards this device is logged out.
  */
-export async function deleteAccount(): Promise<void> {
+export async function deleteAccount(options: { clearDevice?: boolean } = {}): Promise<void> {
   const sb = await supabase();
   const session = await getSession();
   if (!sb || !session) throw new CloudError('Please log in first.');
@@ -417,7 +421,9 @@ export async function deleteAccount(): Promise<void> {
     throw new CloudError(
       res.status === 401
         ? 'Your login has expired. Please log out and log in again, then try once more. Nothing was deleted.'
-        : 'Your account couldn’t be deleted just now. Nothing was changed — please try again in a moment.',
+        : (await res.json().catch(() => null))?.error === 'delete_partial'
+          ? 'Your cloud backup was deleted, but your login couldn’t be removed just now. Please try Delete account again in a moment to finish.'
+          : 'Your account couldn’t be deleted just now. Nothing was changed — please try again in a moment.',
     );
   }
   // The account is gone on the server: forget the login on this device only (the server session no longer exists).
@@ -427,6 +433,19 @@ export async function deleteAccount(): Promise<void> {
     localStorage.removeItem(LINKED_KEY);
   } catch {
     /* nothing to forget */
+  }
+  if (options.clearDevice) {
+    // The account is gone; now this device's own copy, as the person asked. Everything Thrive keeps here, then a fresh start.
+    try {
+      await deleteLocalDatabase();
+      for (const key of Object.keys(localStorage)) if (key.startsWith('thrive.') || key.startsWith('sb-')) localStorage.removeItem(key);
+    } catch {
+      welcomeAgain('deleted');
+      throw new CloudError('Your account and cloud backup are deleted, but this device couldn’t be cleared just now. Close any other open Thrive tabs and try again from Settings.');
+    }
+    welcomeAgain('cleared');
+    window.location.replace('/'); // start clean: nothing from the old journal stays in memory
+    return;
   }
   welcomeAgain('deleted');
 }

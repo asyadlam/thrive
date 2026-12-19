@@ -1,3 +1,9 @@
+/* Nunito, served from the app itself (variable font, weights 200 to 1000; SIL Open Font License, see assets/fonts). No request ever goes to a font service. */
+@font-face { font-family: 'Nunito'; font-style: normal; font-weight: 200 1000; font-display: swap; src: url('./assets/fonts/nunito-latin-wght-normal.woff2') format('woff2'); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: 'Nunito'; font-style: normal; font-weight: 200 1000; font-display: swap; src: url('./assets/fonts/nunito-latin-ext-wght-normal.woff2') format('woff2'); unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: 'Nunito'; font-style: italic; font-weight: 200 1000; font-display: swap; src: url('./assets/fonts/nunito-latin-wght-italic.woff2') format('woff2'); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: 'Nunito'; font-style: italic; font-weight: 200 1000; font-display: swap; src: url('./assets/fonts/nunito-latin-ext-wght-italic.woff2') format('woff2'); unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+
 :root {
   --after-action: 14px; /* space between a section's add/create button and the card or form below it */
   --green-50: #F1F6F2;
@@ -2496,3 +2502,19 @@ html.page-shell.keyboard-open .bottom-nav { display: none; } /* and never pops u
 .estimate-pill:disabled { opacity: 0.45; cursor: default; }
 .estimate-pill:focus-visible { outline: 2px solid var(--green-500); outline-offset: 2px; }
 .food-form { min-width: 0; max-width: 100%; box-sizing: border-box; }
+
+/* Delete account dialog: the optional "also clear this device" choice. */
+.delete-device-choice { display: flex; align-items: flex-start; gap: 10px; margin: 12px 0 0; font-weight: 700; cursor: pointer; text-align: left; }
+.delete-device-choice input { width: 22px; height: 22px; margin-top: 1px; flex: none; accent-color: var(--sage-dark, #5b8668); }
+.delete-device-note { margin: 10px 0 16px; padding: 12px; border-radius: 14px; background: var(--cream, #faf6ef); text-align: left; }
+.delete-device-note p { margin: 0 0 10px; }
+.delete-device-note .hint { margin: 8px 0 0; }
+
+/* Legal pages and the sign-up age / terms checkbox. */
+.legal-date { margin: 0; color: var(--ink-soft); font-size: 0.9rem; font-weight: 700; }
+.consent-block { margin: 0 0 14px; }
+.consent-row { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; cursor: pointer; font-weight: 600; line-height: 1.4; }
+.consent-row input { width: 22px; height: 22px; margin-top: 1px; flex: none; accent-color: var(--sage-dark, #5b8668); }
+.consent-row a { color: var(--green-700); text-decoration: underline; text-underline-offset: 2px; }
+.consent-block .hint { margin: 2px 0 0 32px; }
+.quiet-footer a + span { color: var(--ink-soft); margin: 0 6px; }

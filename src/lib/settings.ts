@@ -142,7 +142,7 @@ const DEFAULTS: AppSettings = {
   showDreams: false,
 };
 
-/** Earlier versions called the hippo "yoshi"; keep that choice instead of resetting it. */
+/** Settings saved by early versions store the hippo under an older internal id (the key below); read it as "hippo" so that choice isn't reset. */
 const RENAMED: Record<string, Companion> = { yoshi: 'hippo' };
 
 function toCompanion(v: unknown): Companion {

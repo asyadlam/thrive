@@ -330,6 +330,8 @@ export default function VoiceAssistant() {
           ? e.message
           : e === 'daily_limit'
             ? 'That’s all the listening I can do today. Everything still works by hand.'
+            : e === 'paused'
+              ? 'Thrive’s helper is resting for now, so nothing was changed. It will be back later, and everything still works by hand.'
             : e === 'signin'
               ? signInNote('Ask Thrive')
               : e === 'failed'

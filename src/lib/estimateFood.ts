@@ -6,8 +6,8 @@ import { loginHeader } from './aiAuth';
 
 export type FoodEstimate = { calories: number; protein: number | null; sugar: number | null; addedSugar: number | null; portion: string };
 
-/** The estimate, 'unknown' when the food can't be recognised, 'signin' when there's no account, or null when it couldn't be reached. */
-export async function estimateOnePortion(name: string): Promise<FoodEstimate | 'unknown' | 'signin' | null> {
+/** The estimate, 'unknown' when the food can't be recognised, 'signin' when there's no account, 'paused' when the AI helper is resting (spending cap), or null when it couldn't be reached. */
+export async function estimateOnePortion(name: string): Promise<FoodEstimate | 'unknown' | 'signin' | 'paused' | null> {
   try {
     const login = await loginHeader();
     if (!login) return 'signin';
@@ -19,6 +19,7 @@ export async function estimateOnePortion(name: string): Promise<FoodEstimate | '
     });
     const v = (await res.json().catch(() => null)) as Record<string, unknown> | null;
     if (res.status === 401) return 'signin';
+    if (v?.error === 'service_paused') return 'paused';
     if (!res.ok || !v) return null;
     if (v.known === false) return 'unknown';
     const n = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? Math.round(x * 10) / 10 : null);

@@ -10,7 +10,7 @@ import { downloadFile } from './backup';
 
 export type ChatMessage = { role: 'user' | 'assistant'; content: string };
 export type TalkMode = 'open' | 'reply' | 'close' | 'summary';
-export type TalkError = 'daily_limit' | 'failed' | 'signin';
+export type TalkError = 'daily_limit' | 'failed' | 'signin' | 'paused';
 
 /** Why a companion call failed. `detail` is the provider's status/code while debugging (never any text). */
 export class TalkFailure extends Error {
@@ -140,7 +140,7 @@ export async function askCompanion(
     ]
       .filter(Boolean)
       .join(' · ');
-    throw new TalkFailure(data?.error === 'daily_limit' ? 'daily_limit' : res.status === 401 || data?.error === 'not_logged_in' ? 'signin' : 'failed', detail);
+    throw new TalkFailure(data?.error === 'daily_limit' ? 'daily_limit' : data?.error === 'service_paused' ? 'paused' : res.status === 401 || data?.error === 'not_logged_in' ? 'signin' : 'failed', detail);
   }
   if (typeof data.reply !== 'string' || !data.reply.trim()) throw new TalkFailure('failed', 'empty reply');
   const notes = Array.isArray(data.notes)

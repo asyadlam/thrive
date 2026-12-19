@@ -566,7 +566,10 @@ const CRISIS =
 
 /* -------------------------------------------- guardrails (as in /api/transcribe) -------------------------------------------- */
 
-type ErrorCode = 'forbidden' | 'not_logged_in' | 'auth_unavailable' | 'daily_limit' | 'bad_request' | 'too_large' | 'not_configured' | 'provider_busy' | 'provider_error';
+type ErrorCode = 'forbidden' | 'not_logged_in' | 'auth_unavailable' | 'daily_limit' | 'bad_request' | 'too_large' | 'not_configured' | 'provider_busy' | 'service_paused' | 'provider_error';
+
+/** True when a provider's 429 means the spending cap or credit is used up (not just "too many requests right now"). */
+const quotaGone = (body: string) => /insufficient_quota|billing_hard_limit|exceeded your current quota|spend(ing)? limit|hard limit|out of credit|credits? (have been )?(exhausted|depleted)/i.test(body);
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -857,6 +860,7 @@ export async function POST(request: Request): Promise<Response> {
   if (!res.ok) {
     const providerCode = logProviderError({ mode, model: provider.model, status: res.status, body: raw, apiKey: provider.apiKey });
     const debug = { providerStatus: res.status, providerCode };
+    if (res.status === 429 && quotaGone(raw)) return fail('service_paused', 503, debug);
     return res.status === 429 ? fail('provider_busy', 503, debug) : fail('provider_error', 502, debug);
   }
 

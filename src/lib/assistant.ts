@@ -243,7 +243,9 @@ export async function askAssistant(
           ? 'Couldn’t check your login just now. Nothing was changed, so try again in a moment.'
           : data?.error === 'daily_limit'
         ? 'That’s all the help I can give today. Everything still works by hand.'
-        : data?.error === 'rate_limited' || data?.error === 'provider_busy'
+        : data?.error === 'service_paused'
+          ? 'Thrive’s helper is resting for now, so nothing was changed. It will be back later, and everything still works by hand.'
+          : data?.error === 'rate_limited' || data?.error === 'provider_busy'
           ? `Couldn’t do: ${quoted}, because the AI service is rate limited right now (too many requests in a short time). I tried again once. Nothing was changed, so try again in a minute.`
           : data?.error === 'unreadable'
             ? `Couldn’t place: ${quoted}. Nothing was changed. Try saying it another way, or one part at a time.`

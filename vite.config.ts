@@ -28,27 +28,14 @@ export default defineConfig({
       },
       workbox: {
         navigateFallback: '/index.html',
+        // The Nunito font files are part of the app, so they're saved for offline use with everything else.
+        globPatterns: ['**/*.{js,css,html,woff2}'],
         // Keep companion images available offline after they've been seen once.
         runtimeCaching: [
           {
             urlPattern: ({ url }) => url.pathname.startsWith('/pets/'),
             handler: 'CacheFirst',
             options: { cacheName: 'thrive-pets', expiration: { maxEntries: 40 } },
-          },
-          // The Nunito font (Google Fonts), so the app keeps its font offline.
-          {
-            urlPattern: ({ url }) => url.origin === 'https://fonts.googleapis.com',
-            handler: 'StaleWhileRevalidate',
-            options: { cacheName: 'thrive-font-css' },
-          },
-          {
-            urlPattern: ({ url }) => url.origin === 'https://fonts.gstatic.com',
-            handler: 'CacheFirst',
-            options: {
-              cacheName: 'thrive-font-files',
-              expiration: { maxEntries: 20, maxAgeSeconds: 60 * 60 * 24 * 365 },
-              cacheableResponse: { statuses: [0, 200] },
-            },
           },
         ],
       },

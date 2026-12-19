@@ -30,6 +30,7 @@ import MemoryPage from './pages/MemoryPage';
 import FoodMemoryPage from './pages/FoodMemoryPage';
 import Help from './pages/Help';
 import Privacy from './pages/Privacy';
+import Terms from './pages/Terms';
 
 export default function App() {
   // One-time Welcome: only until the person logs in or chooses local-only use on this device.
@@ -107,13 +108,11 @@ export default function App() {
     );
   }
   if (returning) return <div className="app-returning" aria-busy="true" />;
-  if (welcome && pathname === '/privacy') {
-    // Opened from the Welcome screen footer: shown on its own, before any choice is made.
+  if (welcome && (pathname === '/privacy' || pathname === '/terms')) {
+    // Opened from the Welcome screen footer or the sign-up checkbox: shown on its own, before any choice is made.
     return (
       <main className="welcome">
-        <div className="welcome-inner">
-          <Privacy fromWelcome />
-        </div>
+        <div className="welcome-inner">{pathname === '/terms' ? <Terms fromWelcome /> : <Privacy fromWelcome />}</div>
       </main>
     );
   }
@@ -172,6 +171,7 @@ export default function App() {
         <Route path="settings/food-memory" element={<FoodMemoryPage />} />
         <Route path="help" element={<Help />} />
         <Route path="privacy" element={<Privacy />} />
+        <Route path="terms" element={<Terms />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>

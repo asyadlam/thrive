@@ -374,6 +374,28 @@ export const idbDelete = (storeName: string, key: IDBValidKey) =>
 
 export const idbGetAll = <T>(storeName: string) => run<T[]>(storeName, 'readonly', (s) => s.getAll());
 
+/**
+ * Deletes this device's whole local journal database (only used by "Also clear my journal from this device" when
+ * an account is deleted). Closes Thrive's own connection first; if another open Thrive tab keeps it from finishing
+ * within a few seconds, this says so (rejects) instead of hanging.
+ */
+export async function deleteLocalDatabase(): Promise<void> {
+  try {
+    (await dbPromise)?.close();
+  } catch {
+    /* it never opened */
+  }
+  current?.close();
+  current = null;
+  dbPromise = null;
+  await new Promise<void>((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error('blocked')), 5000);
+    const req = indexedDB.deleteDatabase(DB_NAME);
+    req.onsuccess = () => (window.clearTimeout(timer), resolve());
+    req.onerror = () => (window.clearTimeout(timer), reject(req.error ?? new Error('failed')));
+  });
+}
+
 /** Replace everything in a store in ONE transaction: if any write fails, nothing changes. */
 export function idbReplaceAll<T>(storeName: string, values: T[]): Promise<void> {
   return withDb(

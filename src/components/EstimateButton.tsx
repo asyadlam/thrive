@@ -30,6 +30,7 @@ export default function EstimateButton({ name, onEstimate }: { name: string; onE
     setBusy(false);
     if (result === null) return setNote('Couldn’t estimate that just now. You can type the numbers in, or try again in a moment.');
     if (result === 'signin') return setNote(signInNote('Estimate'));
+    if (result === 'paused') return setNote('Thrive’s helper is resting for now. You can type the numbers in yourself.');
     if (result === 'unknown') return setNote('I couldn’t tell what that food is. You can type the numbers in yourself.');
     onEstimate(result);
   }

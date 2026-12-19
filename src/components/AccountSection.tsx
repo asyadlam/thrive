@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import ConfirmDialog from './ConfirmDialog';
+import { backupFileName, buildBackup, downloadFile } from '../lib/backup';
 import {
   CloudError,
   GOOGLE_FAILED_MESSAGE,
@@ -14,6 +15,7 @@ import {
   signUp,
   takeGoogleFailure,
 } from '../lib/cloud';
+import { AGE_CHECK_ERROR, AGE_CHECK_LABEL } from '../lib/legal';
 
 /**
  * The email + password form (Log in, or "New here? Create an account"). Used in Settings → Account and on the
@@ -25,7 +27,11 @@ export function AccountForm({ onSignedIn, googleBack = '/' }: { onSignedIn?: () 
   // Back from a Google sign-in that didn't finish: say so once, in plain words.
   const [error, setError] = useState<string | null>(takeGoogleFailure);
 
+  // The age and terms checkbox: needed to create an account and to continue with Google (not to log in with an email).
+  const [ageOk, setAgeOk] = useState(false);
+
   async function continueWithGoogle() {
+    if (!ageOk) return setError(AGE_CHECK_ERROR);
     setGoogle(true);
     setError(null);
     try {
@@ -61,6 +67,7 @@ export function AccountForm({ onSignedIn, googleBack = '/' }: { onSignedIn?: () 
 
   async function submit(e: FormEvent) {
     e.preventDefault();
+    if (mode === 'signup' && !ageOk) return setError(AGE_CHECK_ERROR);
     if (!formEmail.trim() || !/^\S+@\S+\.\S+$/.test(formEmail.trim())) return setError('Please enter your email address.');
     if (password.length < 8) return setError('Please use a password of at least 8 characters.');
     setBusy(true);
@@ -92,6 +99,30 @@ export function AccountForm({ onSignedIn, googleBack = '/' }: { onSignedIn?: () 
 
   return (
     <form className="account-form" onSubmit={(e) => void submit(e)} noValidate>
+      <div className="consent-block">
+        <label className="consent-row">
+          <input
+            type="checkbox"
+            checked={ageOk}
+            onChange={(e) => (setAgeOk(e.target.checked), setError(null))}
+            aria-describedby="consent-hint"
+          />
+          <span>
+            {AGE_CHECK_LABEL}{' '}
+            <a href="/privacy" target="_blank" rel="noopener noreferrer">
+              Privacy page
+            </a>{' '}
+            and{' '}
+            <a href="/terms" target="_blank" rel="noopener noreferrer">
+              Terms
+            </a>
+            .
+          </span>
+        </label>
+        <p id="consent-hint" className="hint">
+          Needed to create an account or continue with Google. Not needed to log in with your email.
+        </p>
+      </div>
       <button type="button" className="google-btn" onClick={() => void continueWithGoogle()} disabled={google || busy}>
         <svg viewBox="0 0 48 48" aria-hidden="true" className="google-mark">
           <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
@@ -180,6 +211,9 @@ export default function AccountSection() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  // The optional choice in the delete dialog: also wipe this device's own copy (after the account is gone).
+  const [clearDevice, setClearDevice] = useState(false);
+  const [savedCopy, setSavedCopy] = useState<'idle' | 'busy' | 'done' | 'failed'>('idle');
 
   useEffect(() => {
     let active = true;
@@ -207,14 +241,24 @@ export default function AccountSection() {
     }
   }
 
+  async function downloadCopy() {
+    setSavedCopy('busy');
+    try {
+      downloadFile(backupFileName(), JSON.stringify(await buildBackup(), null, 2), 'application/json');
+      setSavedCopy('done');
+    } catch {
+      setSavedCopy('failed');
+    }
+  }
+
   async function remove() {
     setDeleting(true);
     setDeleteError(null);
     try {
-      await deleteAccount();
+      await deleteAccount({ clearDevice });
       setConfirmDelete(false);
       setEmail(null);
-      setMessage('Your account and cloud backup are deleted.');
+      setMessage(clearDevice ? 'Your account, cloud backup and the journal on this device are deleted.' : 'Your account and cloud backup are deleted.');
     } catch (err) {
       setConfirmDelete(false);
       setDeleteError(err instanceof CloudError ? err.message : 'Your account couldn’t be deleted just now. Nothing was changed — please try again.');
@@ -252,7 +296,7 @@ export default function AccountSection() {
             </button>
           </div>
           <div className="account-delete">
-            <button type="button" className="account-delete-link" onClick={() => (setDeleteError(null), setConfirmDelete(true))} disabled={busy || deleting}>
+            <button type="button" className="account-delete-link" onClick={() => (setDeleteError(null), setClearDevice(false), setSavedCopy('idle'), setConfirmDelete(true))} disabled={busy || deleting}>
               Delete account
             </button>
             {deleteError && (
@@ -277,13 +321,35 @@ export default function AccountSection() {
       {confirmDelete && (
         <ConfirmDialog
           title="Delete your account?"
-          message="This deletes your account and your cloud backup. The copy of your journal on this device stays, and Thrive keeps working locally. This cannot be undone."
-          confirmLabel="Delete my account"
+          message={
+            clearDevice
+              ? 'This deletes your account and your cloud backup, and clears the journal on this device. This cannot be undone.'
+              : 'This deletes your account and your cloud backup. The copy of your journal on this device stays, and Thrive keeps working locally. This cannot be undone.'
+          }
+          confirmLabel={clearDevice ? 'Delete and clear device' : 'Delete my account'}
           busy={deleting}
           busyLabel="Deleting…"
           onConfirm={() => void remove()}
           onCancel={() => setConfirmDelete(false)}
-        />
+        >
+          <label className="delete-device-choice">
+            <input type="checkbox" checked={clearDevice} onChange={(e) => setClearDevice(e.target.checked)} disabled={deleting} />
+            <span>Also clear my journal from this device</span>
+          </label>
+          {clearDevice && (
+            <div className="delete-device-note">
+              <p>
+                This removes everything Thrive keeps on this device too, and it can’t be undone. Download a copy first if you might want
+                it later.
+              </p>
+              <button type="button" className="btn-secondary" onClick={() => void downloadCopy()} disabled={savedCopy === 'busy' || deleting}>
+                {savedCopy === 'busy' ? 'Preparing…' : savedCopy === 'done' ? 'Download again' : 'Download a copy first'}
+              </button>
+              {savedCopy === 'done' && <p className="hint">Saved to your downloads.</p>}
+              {savedCopy === 'failed' && <p className="hint">Couldn’t make a copy just now. Please try again before deleting.</p>}
+            </div>
+          )}
+        </ConfirmDialog>
       )}
     </section>
   );

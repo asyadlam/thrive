@@ -2,3 +2,6 @@ Nunito (Nunito_400Regular.ttf, Nunito_700Bold.ttf)
 Copyright 2014 The Nunito Project Authors (https://github.com/googlefonts/nunito)
 Licensed under the SIL Open Font License, Version 1.1: https://openfontlicense.org
 Used to lay out and embed text in the Thrive Book PDF.
+
+The app screens use the variable Nunito woff2 files in this folder (from the @fontsource-variable/nunito package, version 5.3.1),
+served from Thrive itself. Their full licence text is in OFL-fontsource.txt.

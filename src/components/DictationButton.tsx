@@ -98,7 +98,7 @@ export default function DictationButton({ value, onChange, maxLength, label, chi
   function gentleFail(reason: DictationError | 'failed' = 'failed') {
     if (!mounted.current) return;
     setPhase('idle');
-    setNote(reason === 'daily_limit' ? 'That’s all the dictation for today — typing still works!' : reason === 'signin' ? signInNote('Dictation') : SORRY);
+    setNote(reason === 'daily_limit' ? 'That’s all the dictation for today — typing still works!' : reason === 'paused' ? 'Dictation is resting for now. Typing still works, and it will be back later.' : reason === 'signin' ? signInNote('Dictation') : SORRY);
   }
 
   async function start() {
@@ -207,7 +207,7 @@ export default function DictationButton({ value, onChange, maxLength, label, chi
       // Never pretend the whole thing was caught: say plainly that it stopped when the screen locked.
       if (wasInterrupted) setNote(INTERRUPTED_NOTE);
     } catch (e) {
-      gentleFail(e === 'daily_limit' ? 'daily_limit' : e === 'signin' ? 'signin' : 'failed');
+      gentleFail(e === 'daily_limit' ? 'daily_limit' : e === 'signin' ? 'signin' : e === 'paused' ? 'paused' : 'failed');
     } finally {
       request.current = null;
     }

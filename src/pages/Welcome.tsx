@@ -23,8 +23,9 @@ export default function Welcome({ onDone }: { onDone: () => void }) {
         {reason && (
           <div className="welcome-note" role="status">
             {reason === 'deleted' && <p>Your account and cloud backup are deleted.</p>}
+            {reason === 'cleared' && <p>Your account, cloud backup and the journal on this device are deleted.</p>}
             {reason === 'logout' && <p>You're logged out.</p>}
-            <p>Your journal on this device is still here.</p>
+            {reason !== 'cleared' && <p>Your journal on this device is still here.</p>}
           </div>
         )}
 
@@ -48,6 +49,8 @@ export default function Welcome({ onDone }: { onDone: () => void }) {
 
         <footer className="quiet-footer">
           <Link to="/privacy">Privacy</Link>
+          <span aria-hidden="true"> · </span>
+          <Link to="/terms">Terms</Link>
         </footer>
       </div>
     </main>

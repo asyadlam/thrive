@@ -243,6 +243,8 @@ export default function Settings() {
 
       <footer className="quiet-footer">
         <Link to="/privacy">Privacy</Link>
+        <span aria-hidden="true"> · </span>
+        <Link to="/terms">Terms</Link>
       </footer>
     </PageShell>
   );

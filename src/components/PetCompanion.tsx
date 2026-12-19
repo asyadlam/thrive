@@ -22,15 +22,15 @@ const pet = (file: string) => `/pets/${file}-cutout.png`;
 export const PET_ART: Record<PetKind, PetArt> = {
   hippo: {
     label: 'Hippo',
-    src: pet('yoshi-default-heart'), // holding the heart is his normal picture
-    pickerImage: pet('yoshi-default-heart'),
+    src: pet('hippo-default-heart'), // holding the heart is his normal picture
+    pickerImage: pet('hippo-default-heart'),
     poses: {
-      thinking: pet('yoshi-thinking'),
-      winking: pet('yoshi-winking'),
-      listening: pet('yoshi-listening'),
-      celebrating: pet('yoshi-celebrating'),
-      comforting: pet('yoshi-comforting-hug'), // eyes closed, hugging the heart (new name, so no phone shows an old cached copy)
-      eating: pet('yoshi-eating'),
+      thinking: pet('hippo-thinking'),
+      winking: pet('hippo-winking'),
+      listening: pet('hippo-listening'),
+      celebrating: pet('hippo-celebrating'),
+      comforting: pet('hippo-comforting-hug'), // eyes closed, hugging the heart (new name, so no phone shows an old cached copy)
+      eating: pet('hippo-eating'),
     },
   },
   cat: {

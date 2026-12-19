@@ -230,7 +230,10 @@ Rules:
 
 /* -------------------------------------------- guardrails (as in /api/talk) -------------------------------------------- */
 
-type ErrorCode = 'forbidden' | 'not_logged_in' | 'auth_unavailable' | 'daily_limit' | 'bad_request' | 'too_large' | 'not_configured' | 'provider_busy' | 'rate_limited' | 'provider_error' | 'provider_unreachable';
+type ErrorCode = 'forbidden' | 'not_logged_in' | 'auth_unavailable' | 'daily_limit' | 'bad_request' | 'too_large' | 'not_configured' | 'provider_busy' | 'rate_limited' | 'service_paused' | 'provider_error' | 'provider_unreachable';
+
+/** True when a provider's 429 means the spending cap or credit is used up (not just "too many requests right now"). */
+const quotaGone = (body: string) => /insufficient_quota|billing_hard_limit|exceeded your current quota|spend(ing)? limit|hard limit|out of credit|credits? (have been )?(exhausted|depleted)/i.test(body);
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
@@ -396,6 +399,7 @@ async function estimateFood(provider: { baseUrl: string; model: string; apiKey: 
       }),
       signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
     });
+    if (res.status === 429 && quotaGone(await res.clone().text().catch(() => ''))) return fail('service_paused', 503);
     if (!res.ok) return fail('provider_error', 502);
     const data = (await res.json()) as { choices?: Array<{ message?: { content?: unknown } }> };
     const content = data.choices?.[0]?.message?.content;
@@ -590,16 +594,18 @@ export async function POST(request: Request): Promise<Response> {
       res = await ask(messages);
     }
     if (res.status === 429) {
+      // The spending cap or credit is used up: no point retrying, and no waiting.
+      if (quotaGone(await res.clone().text().catch(() => ''))) return { status: 429, read: null, raw: '', finish: '', paused: true };
       // Rate limited by the AI provider: wait a moment (as it asks, at most 3 s) and try once more.
       const after = Number(res.headers.get('retry-after'));
       console.error('[assistant] provider rate limited, retrying once');
       await new Promise((r) => setTimeout(r, Number.isFinite(after) && after > 0 ? Math.min(after * 1000, 3000) : 1500));
       res = await ask(messages);
     }
-    if (!res.ok) return { status: res.status, read: null, raw: '', finish: '' };
+    if (!res.ok) return { status: res.status, read: null, raw: '', finish: '', paused: false };
     const data = (await res.json().catch(() => null)) as { choices?: Array<{ message?: { content?: unknown; refusal?: unknown }; finish_reason?: unknown }> } | null;
     const raw = typeof data?.choices?.[0]?.message?.content === 'string' ? (data.choices[0].message.content as string) : '';
-    return { status: res.status, read: readReply(raw), raw, finish: String(data?.choices?.[0]?.finish_reason ?? '') };
+    return { status: res.status, read: readReply(raw), raw, finish: String(data?.choices?.[0]?.finish_reason ?? ''), paused: false };
   };
 
   let first: Awaited<ReturnType<typeof attempt>>;
@@ -612,6 +618,7 @@ export async function POST(request: Request): Promise<Response> {
     console.error(`[assistant] provider unreachable: provider=${sorter.name}`);
     return fail('provider_unreachable', 502);
   }
+  if (first.paused) return fail('service_paused', 503);
   if (first.status === 429) return fail('rate_limited', 503);
   if (first.status !== 200) {
     console.error(`[assistant] provider error: status=${first.status} provider=${sorter.name} model=${sorter.model}`);
@@ -629,6 +636,7 @@ export async function POST(request: Request): Promise<Response> {
       { role: 'system', content: `Your last reply could not be used: ${problem} Reply again with ONLY the corrected JSON object, in the exact format described, nothing before or after it.` },
     ]);
     if (second.read && 'reply' in second.read) return json(second.read.reply);
+    if (second.paused) return fail('service_paused', 503);
     if (second.status === 429) return fail('rate_limited', 503);
     console.error(`[assistant] still unreadable after repair: status=${second.status} length=${second.raw.length} finish_reason=${second.finish || '-'}`);
     // The raw text goes back to their own device only, for its console; never into the app's view.

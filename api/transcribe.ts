@@ -302,7 +302,11 @@ type ErrorCode =
   | 'too_large'
   | 'not_configured'
   | 'provider_busy'
+  | 'service_paused'
   | 'provider_error';
+
+/** True when a provider's 429 means the spending cap or credit is used up (not just "too many requests right now"). */
+const quotaGone = (body: string) => /insufficient_quota|billing_hard_limit|exceeded your current quota|spend(ing)? limit|hard limit|out of credit|credits? (have been )?(exhausted|depleted)/i.test(body);
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -507,7 +511,7 @@ export async function POST(request: Request): Promise<Response> {
   } catch {
     return fail('provider_error', 502);
   }
-  if (res.status === 429) return fail('provider_busy', 503);
+  if (res.status === 429) return quotaGone(await res.text().catch(() => '')) ? fail('service_paused', 503) : fail('provider_busy', 503);
   if (!res.ok) return fail('provider_error', 502);
 
   try {

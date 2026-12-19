@@ -33,7 +33,7 @@ export function appendDictation(existing: string, dictated: string): string {
   return `${existing} ${words}`;
 }
 
-export type DictationError = 'daily_limit' | 'failed' | 'signin';
+export type DictationError = 'daily_limit' | 'failed' | 'signin' | 'paused';
 
 /**
  * Sends one recording to our server for transcription. Throws a DictationError code on failure.
@@ -54,7 +54,7 @@ export async function transcribe(audio: Blob, signal?: AbortSignal, raw = false)
     throw 'failed' satisfies DictationError;
   }
   const data = (await res.json().catch(() => null)) as { text?: unknown; error?: unknown } | null;
-  if (!res.ok || !data) throw (data?.error === 'daily_limit' ? 'daily_limit' : res.status === 401 || data?.error === 'not_logged_in' ? 'signin' : 'failed') satisfies DictationError;
+  if (!res.ok || !data) throw (data?.error === 'daily_limit' ? 'daily_limit' : data?.error === 'service_paused' ? 'paused' : res.status === 401 || data?.error === 'not_logged_in' ? 'signin' : 'failed') satisfies DictationError;
   if (typeof data.text !== 'string') throw 'failed' satisfies DictationError; // e.g. no server function running
   return data.text;
 }

@@ -1,6 +1,11 @@
 /*
-  POST /api/delete-account — permanently deletes the CALLER's own Thrive account: their Supabase Auth user and
-  their row in cloud_backups. The copy of their journal on their device is untouched.
+  POST /api/delete-account — permanently deletes the CALLER's own Thrive account: their cloud backup (their row in
+  cloud_backups) and their Supabase Auth user. The copy of their journal on their device is untouched here (the app
+  clears it itself, only if the person chose to).
+
+  Order matters: the backup row goes FIRST (retried, then checked to really be gone), then the login. So a failure
+  never leaves a backup that nobody can reach or delete: if the backup can't be removed, the login is kept and the
+  person can simply try again; if only the login fails afterwards, the person is told and a second try finishes it.
 
   - Needs the caller's own login token (Authorization: Bearer <access token>); it's checked with Supabase first,
     and only the user it belongs to is ever deleted. No user id is ever taken from the request.
@@ -16,7 +21,7 @@
 
 const env = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env;
 
-type ErrorCode = 'method_not_allowed' | 'forbidden_origin' | 'not_logged_in' | 'not_configured' | 'delete_failed';
+type ErrorCode = 'method_not_allowed' | 'forbidden_origin' | 'not_logged_in' | 'not_configured' | 'delete_failed' | 'delete_partial';
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -54,6 +59,21 @@ function isFromMyApp(request: Request): boolean {
   return allowed.has(from);
 }
 
+/** Runs a request up to 3 times (a short wait between), until `ok` likes the status. Never throws. */
+async function retry(run: () => Promise<Response>, ok: (status: number) => boolean): Promise<boolean> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await run();
+      if (ok(res.status)) return true;
+      if (res.status >= 400 && res.status < 500 && res.status !== 429) return false; // won't get better by asking again
+    } catch {
+      /* network blip: try again */
+    }
+    await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+  }
+  return false;
+}
+
 export async function POST(request: Request): Promise<Response> {
   if (!isFromMyApp(request)) return fail('forbidden_origin', 403);
 
@@ -73,19 +93,32 @@ export async function POST(request: Request): Promise<Response> {
     const user = (await who.json()) as { id?: string };
     if (!user.id || !/^[0-9a-f-]{36}$/i.test(user.id)) return fail('not_logged_in', 401);
 
-    // 2. Delete the Auth user. If this fails, nothing has been changed yet.
-    const gone = await fetch(`${base}/auth/v1/admin/users/${user.id}`, { method: 'DELETE', headers: admin });
-    if (!gone.ok && gone.status !== 404) {
-      console.error('delete-account: auth delete failed with status', gone.status); // status only, never ids or keys
+    // 2. The cloud backup goes first: deleted (retried a few times), then checked to really be gone.
+    const backupGone = await retry(
+      async () => {
+        const del = await fetch(`${base}/rest/v1/cloud_backups?user_id=eq.${user.id}`, { method: 'DELETE', headers: { ...admin, Prefer: 'return=minimal' } });
+        if (!del.ok) return del;
+        const check = await fetch(`${base}/rest/v1/cloud_backups?user_id=eq.${user.id}&select=user_id`, { headers: admin });
+        if (!check.ok) return check;
+        const left = (await check.json().catch(() => null)) as unknown;
+        return Array.isArray(left) && left.length === 0 ? del : new Response(null, { status: 500 });
+      },
+      (status) => status >= 200 && status < 300,
+    );
+    if (!backupGone) {
+      console.error('delete-account: cloud backup could not be removed'); // nothing else was changed; the login is kept
       return fail('delete_failed', 502);
     }
 
-    // 3. The cloud backup row goes with the user (ON DELETE CASCADE); delete it explicitly too, to be sure.
-    const row = await fetch(`${base}/rest/v1/cloud_backups?user_id=eq.${user.id}`, {
-      method: 'DELETE',
-      headers: { ...admin, Prefer: 'return=minimal' },
-    });
-    if (!row.ok) console.error('delete-account: backup row delete returned status', row.status);
+    // 3. Then the login itself (already-gone counts as done). If this fails the backup is already deleted: say so.
+    const loginGone = await retry(
+      () => fetch(`${base}/auth/v1/admin/users/${user.id}`, { method: 'DELETE', headers: admin }),
+      (status) => (status >= 200 && status < 300) || status === 404,
+    );
+    if (!loginGone) {
+      console.error('delete-account: login could not be removed after the backup was deleted');
+      return fail('delete_partial', 502);
+    }
 
     return json({ ok: true });
   } catch {
