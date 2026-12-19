@@ -5,13 +5,14 @@
   happened. Nothing here is saved: the chat lives only in the open panel.
 */
 import { isValidDayKey } from './calendar';
+import { loginHeader, signInNote } from './aiAuth';
 import { ONE_YEAR_DAYS, daysBetween, fullDate, resolvePastDate, resolveSpokenDate } from './spokenDate';
 import { amendUndo, beginUndo, endUndo, noteCreated, noteRecord, type UndoSnapshot } from './undo';
 import { closest, kShorthand, likeness, negated, numbersIn, ordinal, spelledAlike } from './voiceText';
 import { FOOD_MEMORY_STORE, HEALTH_STORE, MEDICATIONS_STORE } from './db';
 import { findSavedFood, listSavedFoods, saveFood, type SavedFood } from './foodMemory';
 import { LIMITS, MOODS, getQuickEntry, newId, todayKey, type Mood } from './journal';
-import { INTENTION_MAX, MED_NAME_MAX, MED_TIMING_MAX, addAskLog, addMedication, getHealthDay, healthId, listMedications, type FoodLog, type Medication } from './health';
+import { INTENTION_MAX, MED_NAME_MAX, MED_TIMING_MAX, addAskLog, addMedication, getHealthDay, healthId, listMedications, numbersFor, portionOf, type FoodLog, type Medication } from './health';
 import { notifyDataChanged } from './dataEvents';
 import {
   addFood,
@@ -216,10 +217,12 @@ export async function askAssistant(
   (context as Record<string, unknown>).recentContext = await recentContext();
   let res: Response;
   const askedAt = Date.now();
+  const login = await loginHeader();
+  if (!login) throw new AssistantError(signInNote('Ask Thrive'));
   try {
     res = await fetch('/api/assistant', {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...login },
       body: JSON.stringify({ messages: chat, context }),
       signal,
     });
@@ -234,7 +237,11 @@ export async function askAssistant(
     // The real reason goes to this device's console (for debugging); the toast says what couldn't be done.
     console.warn('[Ask Thrive] request failed', { said: latestWords, status: res.status, error: data?.error ?? 'no reply', modelOutput: data?.debug ?? null });
     throw new AssistantError(
-      data?.error === 'daily_limit'
+      res.status === 401 || data?.error === 'not_logged_in'
+        ? signInNote('Ask Thrive')
+        : data?.error === 'auth_unavailable'
+          ? 'Couldn’t check your login just now. Nothing was changed, so try again in a moment.'
+          : data?.error === 'daily_limit'
         ? 'That’s all the help I can give today. Everything still works by hand.'
         : data?.error === 'rate_limited' || data?.error === 'provider_busy'
           ? `Couldn’t do: ${quoted}, because the AI service is rate limited right now (too many requests in a short time). I tried again once. Nothing was changed, so try again in a minute.`
@@ -329,9 +336,11 @@ export async function askAssistant(
 export async function translateLines(lines: string[], lang: string, signal?: AbortSignal): Promise<string[]> {
   if (!lines.length || lang.startsWith('en')) return lines;
   try {
+    const login = await loginHeader();
+    if (!login) return lines;
     const res = await fetch('/api/assistant', {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...login },
       body: JSON.stringify({ translate: { lang, lines } }),
       signal,
     });
@@ -554,9 +563,11 @@ function portionWasSaid(portion: string, said: string, flag: unknown): boolean {
  */
 async function backupEstimate(name: string, portion: string): Promise<(Base & { portion: string }) | 'unknown' | null> {
   try {
+    const login = await loginHeader();
+    if (!login) return null;
     const res = await fetch('/api/assistant', {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...login },
       body: JSON.stringify({ estimate: { name, portion } }),
       signal: AbortSignal.timeout(10_000), // a slow backup never holds the recording up
     });
@@ -745,8 +756,24 @@ async function runActions(
     if (Math.abs(daysBetween(realToday, date)) > ONE_YEAR_DAYS) { out.push(`Couldn’t do: ${what} from ${fullDate(date, realToday)}, because that’s more than a year away.`); return null; }
     return date;
   };
-  /** "today", "tomorrow", or the full date. */
-  const dayWords = (d: string) => (!screenIsToday ? fullDate(d, realToday) : d === realToday ? 'today' : d === shiftDay(realToday, 1) ? 'tomorrow' : fullDate(d, realToday));
+  /**
+   * What the sentence itself says about moving or copying to-dos between days. "copy my to-dos from today to
+   * tomorrow", "move them to Friday", "I didn't get to these, put them tomorrow", "push everything from Monday to
+   * Wednesday". `from` is left out when the sentence names no source day (the day on screen is meant).
+   */
+  const spokenTransfer = (text: string): { from?: string; to: string } | null => {
+    const t = ` ${text.toLowerCase().replace(/[’`]/g, "'").replace(/[.,!?]/g, ' ')} `;
+    if (!/\b(to-?dos?|todos?|tasks?|things|them|these|those|everything|list)\b/.test(t)) return null;
+    const DAY = String.raw`(?:the day after tomorrow|tomorrow|today|tonight|yesterday|(?:next |this |last |coming )?(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday|week)|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?) \d{1,2}(?:st|nd|rd|th)?|\d{1,2}(?:st|nd|rd|th)? (?:of )?(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)|in \d+ days?)`;
+    const both = t.match(new RegExp(String.raw`\bfrom (${DAY}) (?:over )?(?:on )?to (${DAY})\b`));
+    if (both) return { from: both[1], to: both[2] };
+    const reverse = t.match(new RegExp(String.raw`\b(?:to|onto|on|for|into) (${DAY})\b.*\bfrom (${DAY})\b`));
+    if (reverse) return { from: reverse[2], to: reverse[1] };
+    const target = t.match(new RegExp(String.raw`\b(?:to|onto|on|for|into|until|till|over to)(?: the)? (${DAY})\b`)) ?? t.match(new RegExp(String.raw`\b(?:them|these|those|everything|it|all of (?:them|it)) (?:over )?(?:to |on |for )?(${DAY})\b`));
+    if (!target) return null;
+    const source = t.match(new RegExp(String.raw`\bfrom (${DAY})\b`));
+    return { ...(source ? { from: source[1] } : {}), to: target[1] };
+  };
   /** The to-do(s) a name means ("the dentist one"): words in common, or a close spelling. */
   const namedTodos = (list: { id: string; text: string; done: boolean }[], spoken: string) => {
     const key = spoken.toLowerCase().replace(/\b(the|my|one|to-?do|thing)\b/g, ' ').replace(/[^\p{L}\p{N} ]+/gu, ' ').trim().replace(/\s+/g, ' ');
@@ -786,15 +813,19 @@ async function runActions(
     const share = f !== null && f > 0 && f < 1 ? [...said.entries()].find(([v]) => Math.abs(v - f) < 0.011) ?? null : null;
     const ratio = share ? share[0] : saidCount !== null ? saidCount / was : 1;
     const scale = (v: number | null, whole: boolean) => (v === null ? null : whole ? Math.round(v * ratio) : g1(v * ratio));
+    // A whole-number count: the new numbers come from the single portion times the count (never a scaled total).
+    const newCount = share ? 1 : saidCount ?? was;
+    const fromPortion = !share ? numbersFor(portionOf(food), newCount) : null;
     const copy = {
       name: food.name,
-      calories: scale(food.calories, true),
-      protein: scale(food.protein, false),
-      sugar: scale(food.sugar, false),
-      addedSugar: scale(food.addedSugar, false),
+      calories: fromPortion ? fromPortion.calories : scale(food.calories, true),
+      protein: fromPortion ? fromPortion.protein : scale(food.protein, false),
+      sugar: fromPortion ? fromPortion.sugar : scale(food.sugar, false),
+      addedSugar: fromPortion ? fromPortion.addedSugar : scale(food.addedSugar, false),
+      ...(fromPortion && newCount > 1 ? { per: portionOf(food) } : {}),
       estimate: !!food.estimate,
       portion: share ? '' : food.portion ?? '',
-      count: share ? 1 : saidCount ?? was,
+      count: newCount,
       ...(share ? { scaled: `${share[1]} (scaled from ${food.calories === null ? 'the whole' : `${kcalText(food.calories)} cal`})` } : food.scaled ? { scaled: food.scaled } : {}),
       ...(food.amount ? { amount: { n: g1(food.amount.n * (share ? ratio : 1)), unit: food.amount.unit } } : {}),
       ...(food.edited || (ratio !== 1 && !share && !food.estimate) ? { edited: true } : {}),
@@ -905,14 +936,28 @@ async function runActions(
           // one(s). Anything already on the target day is skipped, never doubled.
           const moving = a.type === 'move_todos';
           const verb = moving ? 'move' : 'copy';
-          const from = sourceDay(a, `${verb} the to-dos`);
+          // The sentence itself is read too: "from today to tomorrow", "put them tomorrow", "I didn't get to these, move
+          // them to Friday". When the answer from the model leaves the target out, or names the same day on both
+          // sides, the day the person actually said wins. The target is never assumed to be the day on screen.
+          const said = spokenTransfer(latest);
+          const aa: Record<string, unknown> = { ...a };
+          const noTarget = (aa.to === undefined || aa.to === null || aa.to === '') && !str(aa.when);
+          const sameSides = !noTarget && (aa.to === aa.from || (str(aa.fromWhen) !== '' && str(aa.fromWhen) === str(aa.when)));
+          if (said && (noTarget || sameSides)) {
+            aa.to = null;
+            aa.when = said.to;
+            if (said.from) { aa.fromWhen = said.from; aa.from = null; }
+          } else if (said?.from && !str(aa.fromWhen) && !(typeof aa.from === 'string' && aa.from)) aa.fromWhen = said.from;
+          const from = sourceDay(aa, `${verb} the to-dos`);
           if (!from) break;
-          const to = (a.to === undefined || a.to === null) && !str(a.when) ? day : anyDay(a.to, a.when);
+          const toRaw = noTarget && !said ? null : anyDay(aa.to, aa.when);
+          if (noTarget && !said) { out.push(`Couldn’t do: ${verb} the to-dos, because I didn’t catch which day to put them on. Say it again with the day, like “to tomorrow”.`); break; }
+          const to = toRaw;
           if (!to) break;
-          if (from === to) { out.push(`Couldn’t do: ${verb} the to-dos, because ${dayWords(to)} is the day they’re already on.`); break; }
+          if (from === to) { out.push(`Couldn’t do: ${verb} the to-dos, because ${fullDate(to, realToday)} is both the day they’re on and the day to put them on. Tell me the other day.`); break; }
           const all = a.which === 'all';
-          const fromName = dayWords(from); // "today", "tomorrow" or the full date
-          const onFrom = screenIsToday && (from === realToday || from === shiftDay(realToday, 1)) ? fromName : `on ${fromName}`;
+          const fromName = fullDate(from, realToday); // always the full date, for both days
+          const onFrom = `on ${fromName}`;
           const onSource = ((await getHealthDay(from))?.todos ?? []).filter((t) => t.text.trim());
           const named = str(a.text, 140);
           let picked = named ? namedTodos(onSource, named) : onSource.filter((t) => all || !t.done);
@@ -948,8 +993,8 @@ async function runActions(
             : '';
           out.push(
             done
-              ? `${moving ? 'Moved' : 'Copied'} ${named && done === 1 ? `“${picked[0].text}”` : n(done)} from ${fromName} to ${dayWords(to)}${moving ? `, and took ${done === 1 ? 'it' : 'them'} off ${fromName}` : ''}.${skip}${rest}`
-              : `Nothing new to ${verb} from ${fromName}: ${skipped.length === 1 ? 'it’s' : `all ${skipped.length} are`} already on ${dayWords(to)}’s list, so nothing changed.`,
+              ? `${moving ? 'Moved' : 'Copied'} ${named && done === 1 ? `“${picked[0].text}”` : n(done)} from ${fromName} to ${fullDate(to, realToday)}${moving ? `, and took ${done === 1 ? 'it' : 'them'} off ${fromName}` : ''}.${skip}${rest}`
+              : `Nothing new to ${verb} from ${fromName}: ${skipped.length === 1 ? 'it’s' : `all ${skipped.length} are`} already on ${fullDate(to, realToday)}, so nothing changed.`,
           );
           break;
         }
@@ -1091,6 +1136,8 @@ async function runActions(
               estimate: est,
               portion: est ? str(a.portion, 60).replace(/^\(|\)$/g, '') : '',
               count,
+              // the single portion is kept, so the stepper on the entry can go up and down from it
+              per,
             };
             const savedMany = await addFood(date, food);
             if (savedMany?.foods?.length) touch('food', date, savedMany.foods.at(-1)!.id);
@@ -1234,10 +1281,13 @@ async function runActions(
             const scale = (v: number | null, whole: boolean) => (v === null ? null : whole ? Math.round(v * factor) : g1(v * factor));
             const said = { calories: stated.calories ?? saidNum(a.calories), protein: stated.protein ?? saidNum(a.protein), sugar: saidNum(a.sugar), addedSugar: saidNum(a.addedSugar) };
             const anySaid = Object.values(said).some((v) => v !== null);
-            const calories = said.calories ?? scale(food.calories, true);
-            const protein = said.protein ?? scale(food.protein, false);
-            const sugar = said.sugar ?? scale(food.sugar, false);
-            let addedSugar = said.addedSugar ?? scale(food.addedSugar, false);
+            // "that was two cookies": the numbers are the single portion times the new count, not the old total scaled.
+            const countOnly = count && count > 0 && count <= 500 && !eatenSaid;
+            const fromPortion = countOnly ? numbersFor(portionOf(food), Math.round(count)) : null;
+            const calories = said.calories ?? (fromPortion ? fromPortion.calories : scale(food.calories, true));
+            const protein = said.protein ?? (fromPortion ? fromPortion.protein : scale(food.protein, false));
+            const sugar = said.sugar ?? (fromPortion ? fromPortion.sugar : scale(food.sugar, false));
+            let addedSugar = said.addedSugar ?? (fromPortion ? fromPortion.addedSugar : scale(food.addedSugar, false));
             if (sugar !== null && addedSugar !== null && addedSugar > sugar) addedSugar = sugar;
             const nothing = factor === 1 && !remember && calories === food.calories && protein === food.protein && sugar === food.sugar && addedSugar === food.addedSugar;
             if (nothing) { out.push(`Couldn’t do: work out what to change about ${foodShort(food)}.`); continue; }
@@ -1254,6 +1304,7 @@ async function runActions(
             if (said.calories !== null) scaledLabel = undefined;
             await replaceFood(on, food.id, {
               name: food.name, calories, protein, sugar, addedSugar, estimate, portion, count: newCount,
+              ...(fromPortion && !anySaid && newCount > 1 ? { per: portionOf(food) } : {}),
               ...(scaledLabel ? { scaled: scaledLabel } : {}),
               ...(amount ? { amount } : {}),
               ...(remember ? { remember: new Date().toISOString() } : { edited: true, ...(usual ? { usual } : {}) }),

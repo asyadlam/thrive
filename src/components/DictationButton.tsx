@@ -1,3 +1,4 @@
+import { knownSignedOut, signInNote } from '../lib/aiAuth';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   INTERRUPTED_EMPTY_NOTE,
@@ -97,11 +98,13 @@ export default function DictationButton({ value, onChange, maxLength, label, chi
   function gentleFail(reason: DictationError | 'failed' = 'failed') {
     if (!mounted.current) return;
     setPhase('idle');
-    setNote(reason === 'daily_limit' ? 'That’s all the dictation for today — typing still works!' : SORRY);
+    setNote(reason === 'daily_limit' ? 'That’s all the dictation for today — typing still works!' : reason === 'signin' ? signInNote('Dictation') : SORRY);
   }
 
   async function start() {
     setNote('');
+    // No account: say so before anyone records (checked at once, so the microphone prompt still comes from this tap).
+    if (knownSignedOut()) return setNote(signInNote('Dictation'));
     setPhase('starting');
     try {
       // The one shared way Thrive asks for the microphone, straight from this tap.
@@ -204,7 +207,7 @@ export default function DictationButton({ value, onChange, maxLength, label, chi
       // Never pretend the whole thing was caught: say plainly that it stopped when the screen locked.
       if (wasInterrupted) setNote(INTERRUPTED_NOTE);
     } catch (e) {
-      gentleFail(e === 'daily_limit' ? 'daily_limit' : 'failed');
+      gentleFail(e === 'daily_limit' ? 'daily_limit' : e === 'signin' ? 'signin' : 'failed');
     } finally {
       request.current = null;
     }

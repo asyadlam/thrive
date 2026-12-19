@@ -5,6 +5,8 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import PageShell from '../components/PageShell';
 import ConfirmDialog from '../components/ConfirmDialog';
 import EmptyState from '../components/EmptyState';
+import { useDataVersion } from '../lib/dataEvents';
+import { SaveRow, useDraftField } from '../components/useDraftField';
 import { HealthCalendar } from '../components/HealthSection';
 import { formatLongDay, todayKey } from '../lib/journal';
 import {
@@ -24,8 +26,7 @@ import {
   getHealthDay,
   isEmptyDay,
   listMedications,
-  saveHealthDay,
-  type HealthDay,
+  updateHealthDay,
   type HealthDraft,
   type Medication,
 } from '../lib/health';
@@ -66,13 +67,14 @@ type CalorieFieldProps = {
   typed: string;
   onTyped: (text: string) => void;
   onFoods: (foods: FoodLog[]) => void;
+  saveRow?: React.ReactNode;
 };
 
 /**
  * Calories: either one number typed for the day, or individual logs whose total is worked out automatically.
  * Only the newest log shows; "See all" opens the rest.
  */
-function CalorieField({ foods, typed, onTyped, onFoods }: CalorieFieldProps) {
+function CalorieField({ foods, typed, onTyped, onFoods, saveRow }: CalorieFieldProps) {
   const [adding, setAdding] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [name, setName] = useState('');
@@ -144,6 +146,7 @@ function CalorieField({ foods, typed, onTyped, onFoods }: CalorieFieldProps) {
             <span className="about-unit" aria-hidden="true">kcal</span>
           </span>
           <span className="hint">or add logs below</span>
+          {saveRow}
         </div>
       )}
 
@@ -229,34 +232,25 @@ export function HealthDayPage() {
   const navigate = useNavigate();
   const date = isDay(param) && param <= todayKey() ? param : todayKey();
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [existing, setExisting] = useState<HealthDay | undefined>();
   const [meds, setMeds] = useState<Medication[]>([]);
   const [draft, setDraft] = useState<HealthDraft>(emptyDraft);
-  const [calories, setCalories] = useState('');
-  const [steps, setSteps] = useState('');
   const [saveState, setSaveState] = useState<'' | 'saving' | 'saved' | 'error'>('');
   const [fieldError, setFieldError] = useState<string | null>(null);
-  const loaded = useRef(false);
   const exerciseInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     let active = true;
-    loaded.current = false;
     setStatus('loading');
     Promise.all([getHealthDay(date), listMedications()])
       .then(([day, list]) => {
         if (!active) return;
-        setExisting(day);
         setMeds(list);
         const d: HealthDraft = day
           ? { calories: day.calories, foods: day.foods ?? [], exercise: day.exercise, steps: day.steps, water: day.water, meds: day.meds }
           : emptyDraft();
         setDraft(d);
-        setCalories(d.calories === null || d.foods.length ? '' : String(d.calories));
-        setSteps(d.steps === null ? '' : String(d.steps));
         setSaveState('');
         setStatus('ready');
-        loaded.current = true;
       })
       .catch(() => active && setStatus('error'));
     return () => {
@@ -264,40 +258,53 @@ export function HealthDayPage() {
     };
   }, [date]);
 
-  // Every change saves on its own (a moment after the last tap or keystroke), on this day's date.
+  // Changed elsewhere while this page is open (Ask Thrive, Daily Sprout): show the stored day, so what is saved from
+  // here is never worked out from an old copy.
+  const version = useDataVersion();
   useEffect(() => {
-    if (!loaded.current) return;
+    if (version === 0) return;
+    let active = true;
+    getHealthDay(date)
+      .then((day) => active && day && setDraft({ calories: day.calories, foods: day.foods ?? [], exercise: day.exercise, steps: day.steps, water: day.water, meds: day.meds }))
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [version, date]);
+
+  /**
+   * Saves ONLY what changed, merged into the day as it is stored right now. (The whole page's copy is never written
+   * back, so a newer value saved elsewhere, like steps logged on Daily Sprout or by Ask Thrive, can't be put back.)
+   */
+  function commit(patch: Partial<HealthDraft>): Promise<unknown> {
+    setDraft((d) => ({ ...d, ...patch }));
     setSaveState('saving');
-    const timer = window.setTimeout(() => {
-      saveHealthDay(date, draft, existing)
-        .then((saved) => {
-          setExisting(saved ?? undefined);
-          setSaveState('saved');
-        })
-        .catch(() => setSaveState('error'));
-    }, 400);
-    return () => window.clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draft]);
+    return updateHealthDay(date, (d) => ({ ...d, ...patch }))
+      .then(() => setSaveState('saved'))
+      .catch(() => setSaveState('error'));
+  }
 
-  const change = (patch: Partial<HealthDraft>) => setDraft((d) => ({ ...d, ...patch }));
+  // Typed fields wait for their Save button, and a typed-but-unsaved value is kept as a draft.
+  const savedCalories = draft.calories === null || draft.foods.length ? '' : String(draft.calories);
+  const caloriesField = useDraftField(`health.calories.${date}`, savedCalories, () => undefined);
+  const stepsField = useDraftField(`health.steps.${date}`, draft.steps === null ? '' : String(draft.steps), () => undefined);
+  const exerciseField = useDraftField(`health.exercise.${date}`, draft.exercise, (v) => commit({ exercise: v.trim().slice(0, EXERCISE_MAX) }));
 
-  function numberField(text: string, set: (t: string) => void, key: 'calories' | 'steps', max: number, label: string) {
-    set(text);
-    const n = readWhole(text, max);
+  function saveNumber(field: typeof caloriesField, key: 'calories' | 'steps', max: number, label: string) {
+    const n = readWhole(field.text, max);
     if (Number.isNaN(n)) return setFieldError(`${label} should be a whole number, like ${key === 'calories' ? '1800' : '6000'} (or leave it blank).`);
     setFieldError(null);
-    change({ [key]: n } as Partial<HealthDraft>);
+    void field.save(n === null ? '' : String(n)).then(() => commit({ [key]: n } as Partial<HealthDraft>));
   }
 
   function tapGlass(n: number) {
     // Tap a glass to fill up to it; tap the last filled glass again to empty it.
-    change({ water: draft.water === n ? n - 1 : n });
+    void commit({ water: draft.water === n ? n - 1 : n });
   }
 
   function toggleMed(m: Medication) {
     const taken = draft.meds.some((x) => x.id === m.id);
-    change({ meds: taken ? draft.meds.filter((x) => x.id !== m.id) : [...draft.meds, { id: m.id, name: m.name }] });
+    void commit({ meds: taken ? draft.meds.filter((x) => x.id !== m.id) : [...draft.meds, { id: m.id, name: m.name }] });
   }
 
   // Medications checked off this day that are no longer on my list still show (so a past day reads right).
@@ -328,11 +335,12 @@ export function HealthDayPage() {
           <div className="card health-form">
             <CalorieField
               foods={draft.foods}
-              typed={calories}
-              onTyped={(text) => numberField(text, setCalories, 'calories', 100_000, 'Calories')}
+              typed={caloriesField.text}
+              onTyped={(text) => (caloriesField.edit(text), setFieldError(null))}
+              saveRow={<SaveRow changed={caloriesField.changed} justSaved={caloriesField.justSaved} onSave={() => saveNumber(caloriesField, 'calories', 100_000, 'Calories')} />}
               onFoods={(foods) => {
-                const typedNumber = readWhole(calories, 100_000);
-                change({ foods, ...(foods.length ? {} : { calories: typedNumber === null || Number.isNaN(typedNumber) ? null : typedNumber }) });
+                const typedNumber = readWhole(savedCalories, 100_000);
+                void commit({ foods, ...(foods.length ? {} : { calories: typedNumber === null || Number.isNaN(typedNumber) ? null : typedNumber }) });
               }}
             />
 
@@ -347,7 +355,7 @@ export function HealthDayPage() {
                     type="button"
                     className={`measure-pill${chip === c ? ' active' : ''}`}
                     aria-pressed={chip === c}
-                    onClick={() => change({ exercise: chip === c ? '' : c })}
+                    onClick={() => void exerciseField.save(chip === c ? '' : c)}
                   >
                     {c}
                   </button>
@@ -356,7 +364,7 @@ export function HealthDayPage() {
                   type="button"
                   className={`measure-pill${draft.exercise && !chip ? ' active' : ''}`}
                   onClick={() => {
-                    if (chip) change({ exercise: '' });
+                    if (chip) void exerciseField.save('');
                     exerciseInput.current?.focus();
                   }}
                 >
@@ -367,11 +375,12 @@ export function HealthDayPage() {
                 id="health-exercise"
                 ref={exerciseInput}
                 className="input"
-                value={draft.exercise}
+                value={exerciseField.text}
                 maxLength={EXERCISE_MAX}
                 placeholder="e.g. A long walk with Mia"
-                onChange={(e) => change({ exercise: e.target.value })}
+                onChange={(e) => exerciseField.edit(e.target.value)}
               />
+              <SaveRow changed={exerciseField.changed} justSaved={exerciseField.justSaved} onSave={() => void exerciseField.save()} />
             </div>
 
             <div className="field">
@@ -383,12 +392,13 @@ export function HealthDayPage() {
                   id="health-steps"
                   className="input"
                   inputMode="numeric"
-                  value={steps}
+                  value={stepsField.text}
                   placeholder="e.g. 6000"
-                  onChange={(e) => numberField(e.target.value, setSteps, 'steps', 1_000_000, 'Steps')}
+                  onChange={(e) => (stepsField.edit(e.target.value), setFieldError(null))}
                 />
                 <span className="about-unit" aria-hidden="true">steps</span>
               </span>
+              <SaveRow changed={stepsField.changed} justSaved={stepsField.justSaved} onSave={() => saveNumber(stepsField, 'steps', 1_000_000, 'Steps')} />
             </div>
             {fieldError && (
               <p className="form-error" role="alert">
@@ -437,7 +447,7 @@ export function HealthDayPage() {
                           <input
                             type="checkbox"
                             checked={taken}
-                            onChange={() => (m.onList ? toggleMed(meds.find((x) => x.id === m.id)!) : change({ meds: draft.meds.filter((x) => x.id !== m.id) }))}
+                            onChange={() => (m.onList ? toggleMed(meds.find((x) => x.id === m.id)!) : void commit({ meds: draft.meds.filter((x) => x.id !== m.id) }))}
                           />
                           <span className="list-check" aria-hidden="true">
                             {taken ? '✓' : ''}

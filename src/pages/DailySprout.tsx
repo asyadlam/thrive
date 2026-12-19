@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import PageShell from '../components/PageShell';
 import QuickEntryPanel from '../components/QuickEntryPanel';
+import { SaveRow, useDraftField } from '../components/useDraftField';
+import EstimateButton from '../components/EstimateButton';
 import { isValidDayKey } from '../lib/calendar';
 import { todayKey } from '../lib/journal';
 import { loadSettings } from '../lib/settings';
@@ -18,8 +20,10 @@ import {
   TODO_MAX,
   addMedication,
   draftOf,
+  FOOD_COUNT_MAX,
   foodTotals,
   getHealthDay,
+  portionOf,
   listMedications,
   type FoodLog,
   type HealthDraft,
@@ -34,6 +38,7 @@ import {
   deleteTodo,
   moveOldTodoList,
   setExercise,
+  setFoodCount,
   setIntention,
   setMedTaken,
   setSteps,
@@ -90,30 +95,22 @@ function CalorieRing({ foods }: { foods: FoodLog[] }) {
 
 /** "Little sprout for the day:" — one intention per day, finishing "Today I'll try…". Saves when I leave the box. */
 function IntentionLine({ date, intention }: { date: string; intention: string }) {
-  const [text, setText] = useState(intention);
-  const focused = useRef(false);
-  useEffect(() => {
-    if (!focused.current) setText(intention); // follow the saved one, unless I'm typing
-  }, [intention]);
-  function save() {
-    focused.current = false;
-    const next = text.trim().slice(0, INTENTION_MAX);
-    if (next !== intention.trim()) void setIntention(date, next);
-  }
+  const field = useDraftField(`intention.${date}`, intention, (v) => setIntention(date, v.trim().slice(0, INTENTION_MAX)));
   return (
     <div className="sprout-intention">
       <label htmlFor="sprout-intention">Little sprout for the day:</label>
-      <input
-        id="sprout-intention"
-        className="input"
-        value={text}
-        maxLength={INTENTION_MAX}
-        placeholder="Today I'll try..."
-        onFocus={() => (focused.current = true)}
-        onChange={(e) => setText(e.target.value)}
-        onBlur={save}
-        onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget as HTMLInputElement).blur()}
-      />
+      <div className="save-field">
+        <input
+          id="sprout-intention"
+          className="input"
+          value={field.text}
+          maxLength={INTENTION_MAX}
+          placeholder="Today I'll try..."
+          onChange={(e) => field.edit(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && field.changed && (e.preventDefault(), void field.save())}
+        />
+        <SaveRow changed={field.changed} justSaved={field.justSaved} onSave={() => void field.save()} />
+      </div>
     </div>
   );
 }
@@ -281,7 +278,11 @@ const asText = (n: number | null) => (n === null ? '' : String(n));
  */
 function EditFood({ date, food, onDone, foods }: { date: string; food: FoodLog; onDone: () => void; foods: FoodSuggestion[] }) {
   const [name, setName] = useState(food.name);
-  const [nums, setNums] = useState<FoodText>({ kcal: asText(food.calories), protein: asText(food.protein), sugar: asText(food.sugar), added: asText(food.addedSugar) });
+  // The numbers here are for ONE portion; the quantity is separate, and the entry's own numbers are portion x quantity.
+  const one = portionOf(food);
+  const [nums, setNums] = useState<FoodText>({ kcal: asText(one.calories), protein: asText(one.protein), sugar: asText(one.sugar), added: asText(one.addedSugar) });
+  const [qty, setQty] = useState(String(food.count ?? 1));
+  const [portion, setPortion] = useState(food.portion ?? '');
   const [estimate, setEstimate] = useState(!!food.estimate);
   const [touchedEstimate, setTouchedEstimate] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -294,9 +295,11 @@ function EditFood({ date, food, onDone, foods }: { date: string; food: FoodLog; 
     if (calories === null) return setError('Calories are needed. Use a plain number, like 320.');
     if (Number.isNaN(calories) || [p, s, a].some((n) => Number.isNaN(n))) return setError('Use plain numbers, like 320 or 12.5 (or leave protein and sugar empty).');
     if (s !== null && a !== null && a > s) return setError('Added sugar can’t be more than total sugar.');
+    const count = readNumber(qty, FOOD_COUNT_MAX);
+    if (count === null || Number.isNaN(count) || count < 1) return setError(`How many should be a whole number from 1 to ${FOOD_COUNT_MAX}.`);
     setSaving(true);
     try {
-      await editFood(date, food.id, { name: name.trim() || food.name, calories, protein: p, sugar: s, addedSugar: a, estimate });
+      await editFood(date, food.id, { name: name.trim() || food.name, calories, protein: p, sugar: s, addedSugar: a, estimate, count, portion });
       onDone();
     } catch {
       setError('Couldn’t save that just now. Please try again.');
@@ -323,15 +326,34 @@ function EditFood({ date, food, onDone, foods }: { date: string; food: FoodLog; 
           }}
         />
       </div>
-      <FoodNumbers
-        value={nums}
-        onChange={(next) => {
-          setNums(next);
-          setError(null);
-          // Numbers typed in by hand are stated, not estimated (unless they set the box themselves).
-          if (!touchedEstimate) setEstimate(false);
-        }}
-      />
+      <p className="food-qty-note">Numbers for one portion</p>
+      <div>
+        <FoodNumbers
+          value={nums}
+          onChange={(next) => {
+            setNums(next);
+            setError(null);
+            // Numbers typed in by hand are stated, not estimated (unless they set the box themselves).
+            if (!touchedEstimate) setEstimate(false);
+          }}
+        />
+      </div>
+      <div className="food-calorie-row">
+        <label className="field food-qty-field">
+          <span>How many</span>
+          <input className="input" autoComplete="off" inputMode="numeric" value={qty} onChange={(e) => (setQty(e.target.value), setError(null))} />
+        </label>
+        <EstimateButton
+          name={name}
+          onEstimate={(e) => {
+            setNums({ kcal: String(e.calories), protein: asText(e.protein), sugar: asText(e.sugar), added: asText(e.addedSugar) });
+            setEstimate(true);
+            setTouchedEstimate(false);
+            setPortion(e.portion);
+            setError(null);
+          }}
+        />
+      </div>
       <label className="food-est-toggle">
         <input
           type="checkbox"
@@ -367,8 +389,10 @@ function FoodCard({ date, foods }: { date: string; foods: FoodLog[] }) {
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
+  // Newest first: the last one logged is on top. Editing an entry never moves it. "See all" adds the older ones below.
+  const newestFirst = [...foods].reverse();
   const hidden = showAll ? 0 : Math.max(0, foods.length - FOODS_SHOWN);
-  const shownFoods = foods.slice(hidden);
+  const shownFoods = newestFirst.slice(0, newestFirst.length - hidden);
   const [name, setName] = useState('');
   const [kcal, setKcal] = useState('');
   const [protein, setProtein] = useState('');
@@ -377,10 +401,12 @@ function FoodCard({ date, foods }: { date: string; foods: FoodLog[] }) {
   const [error, setError] = useState<string | null>(null);
   /** Filled from a food only ever logged as an estimate: saved with its est. mark unless a number is changed. */
   const [fromEstimate, setFromEstimate] = useState(false);
+  const [estimatePortion, setEstimatePortion] = useState('');
   const suggestions = useFoodSuggestions();
 
   function reset() {
     setFromEstimate(false);
+    setEstimatePortion('');
     setName('');
     setKcal('');
     setProtein('');
@@ -397,7 +423,7 @@ function FoodCard({ date, foods }: { date: string; foods: FoodLog[] }) {
     if (!name.trim() && calories === null) return setError('Add a name or the calories.');
     const [p, s, a] = nums;
     if (s !== null && a !== null && a > s) return setError('Added sugar can’t be more than total sugar.');
-    await addFood(date, { name, calories, protein: p, sugar: s, addedSugar: a, ...(fromEstimate ? { estimate: true } : {}) });
+    await addFood(date, { name, calories, protein: p, sugar: s, addedSugar: a, ...(fromEstimate ? { estimate: true, ...(estimatePortion ? { portion: estimatePortion } : {}) } : {}) });
     reset();
   }
 
@@ -420,7 +446,7 @@ function FoodCard({ date, foods }: { date: string; foods: FoodLog[] }) {
               <span className="sprout-food-main">
                 <span className="sprout-food-name">
                   {f.name || 'Something to eat'}
-                  {f.count && f.count > 1 ? ` × ${f.count}` : ''}
+                  {f.count && f.count > 1 ? ` x${f.count}` : ''}
                   {f.estimate && (
                     <span className="food-est" title={f.portion ? `Estimated for ${f.portion}` : 'Estimated'}>
                       est.
@@ -429,6 +455,17 @@ function FoodCard({ date, foods }: { date: string; foods: FoodLog[] }) {
                 </span>
                 <span className="sprout-food-nutrients">
                   Protein {g(f.protein)} · Sugar {g(f.sugar)} · Added sugar {g(f.addedSugar)}
+                </span>
+                <span className="food-stepper" role="group" aria-label={`How many ${f.name || 'of this food'}`}>
+                  <button type="button" className="food-stepper-btn" aria-label={`One fewer ${f.name || 'portion'}`} disabled={!f.count || f.count <= 1} onClick={() => void setFoodCount(date, f.id, (f.count ?? 1) - 1)}>
+                    −
+                  </button>
+                  <span className="food-stepper-count" aria-live="polite">
+                    {f.count ?? 1}
+                  </span>
+                  <button type="button" className="food-stepper-btn" aria-label={`One more ${f.name || 'portion'}`} disabled={(f.count ?? 1) >= FOOD_COUNT_MAX} onClick={() => void setFoodCount(date, f.id, (f.count ?? 1) + 1)}>
+                    +
+                  </button>
                 </span>
               </span>
               <span className="food-kcal">{f.calories === null ? '— kcal' : `${f.calories.toLocaleString()} kcal`}</span>
@@ -462,13 +499,27 @@ function FoodCard({ date, foods }: { date: string; foods: FoodLog[] }) {
             />
           </div>
           <div className="sprout-food-grid">
-            <label className="field">
-              <span>Calories</span>
-              <span className="about-number">
-                <input className="input" autoComplete="off" inputMode="numeric" value={kcal} placeholder="—" onChange={(e) => (setKcal(e.target.value), setError(null), setFromEstimate(false))} />
-                <span className="about-unit" aria-hidden="true">kcal</span>
-              </span>
-            </label>
+            <div className="food-calorie-row">
+              <label className="field">
+                <span>Calories</span>
+                <span className="about-number">
+                  <input className="input" autoComplete="off" inputMode="numeric" value={kcal} placeholder="—" onChange={(e) => (setKcal(e.target.value), setError(null), setFromEstimate(false))} />
+                  <span className="about-unit" aria-hidden="true">kcal</span>
+                </span>
+              </label>
+              <EstimateButton
+                name={name}
+                onEstimate={(e) => {
+                  setKcal(String(e.calories));
+                  setProtein(asText(e.protein));
+                  setSugar(asText(e.sugar));
+                  setAdded(asText(e.addedSugar));
+                  setFromEstimate(true);
+                  setEstimatePortion(e.portion);
+                  setError(null);
+                }}
+              />
+            </div>
             <label className="field">
               <span>Protein</span>
               <span className="about-number">
@@ -522,37 +573,24 @@ function FoodCard({ date, foods }: { date: string; foods: FoodLog[] }) {
 }
 
 function MovementCard({ date, day }: { date: string; day: Day }) {
-  const [steps, setStepsText] = useState(day.steps === null ? '' : String(day.steps));
+  // Typed values wait for their Save button (and survive leaving the page as a draft); nothing saves by itself.
+  const [error, setError] = useState<string | null>(null);
+  const stepsField = useDraftField(`steps.${date}`, day.steps === null ? '' : String(day.steps), (v) => {
+    const n = readNumber(v.replace(/[,\s]/g, ''), 1_000_000);
+    return setSteps(date, Number.isNaN(n) ? null : n);
+  });
   // The text bar under the chips always shows the day's exercise (a chip's name, or my own words), like the
   // Health Journey page.
-  const [exercise, setExerciseText] = useState(day.exercise);
-  const [error, setError] = useState<string | null>(null);
-  const stepsFocused = useRef(false);
-  const exerciseFocused = useRef(false);
+  const exerciseField = useDraftField(`exercise.${date}`, day.exercise, (v) => setExercise(date, v.trim().slice(0, EXERCISE_MAX)));
   const exerciseInput = useRef<HTMLInputElement>(null);
   const chip = EXERCISE_CHIPS.find((c) => c.toLowerCase() === day.exercise.trim().toLowerCase());
   const isCustom = !!day.exercise.trim() && !chip;
 
-  // Follow the saved value (e.g. after the assistant logs steps), unless I'm typing in the box.
-  useEffect(() => {
-    if (!stepsFocused.current) setStepsText(day.steps === null ? '' : String(day.steps));
-  }, [day.steps]);
-  useEffect(() => {
-    if (!exerciseFocused.current) setExerciseText(day.exercise);
-  }, [day.exercise]);
-
   function saveSteps() {
-    stepsFocused.current = false;
-    const n = readNumber(steps.replace(/[,\s]/g, ''), 1_000_000);
+    const n = readNumber(stepsField.text.replace(/[,\s]/g, ''), 1_000_000);
     if (Number.isNaN(n)) return setError('Steps should be a whole number, like 6000.');
     setError(null);
-    if (n !== day.steps) void setSteps(date, n);
-  }
-
-  function saveExercise() {
-    exerciseFocused.current = false;
-    const text = exercise.trim().slice(0, EXERCISE_MAX);
-    if (text !== day.exercise) void setExercise(date, text);
+    void stepsField.save(n === null ? '' : String(n));
   }
 
   return (
@@ -567,17 +605,16 @@ function MovementCard({ date, day }: { date: string; day: Day }) {
             id="sprout-steps"
             className="input"
             inputMode="numeric"
-            value={steps}
+            value={stepsField.text}
             placeholder="e.g. 6000"
-            onFocus={() => (stepsFocused.current = true)}
-            onChange={(e) => (setStepsText(e.target.value), setError(null))}
-            onBlur={saveSteps}
-            onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget as HTMLInputElement).blur()}
+            onChange={(e) => (stepsField.edit(e.target.value), setError(null))}
+            onKeyDown={(e) => e.key === 'Enter' && stepsField.changed && (e.preventDefault(), saveSteps())}
           />
           <span className="about-unit" aria-hidden="true">
             steps
           </span>
         </span>
+        <SaveRow changed={stepsField.changed} justSaved={stepsField.justSaved} onSave={saveSteps} />
         {error && (
           <p className="form-error" role="alert">
             {error}
@@ -597,8 +634,7 @@ function MovementCard({ date, day }: { date: string; day: Day }) {
               aria-pressed={chip === c}
               onClick={() => {
                 const next = chip === c ? '' : c;
-                setExerciseText(next);
-                void setExercise(date, next);
+                void exerciseField.save(next);
               }}
             >
               {c}
@@ -609,10 +645,7 @@ function MovementCard({ date, day }: { date: string; day: Day }) {
             className={`measure-pill${isCustom ? ' active' : ''}`}
             aria-pressed={isCustom}
             onClick={() => {
-              if (chip) {
-                setExerciseText('');
-                void setExercise(date, '');
-              }
+              if (chip) void exerciseField.save('');
               exerciseInput.current?.focus();
             }}
           >
@@ -623,14 +656,13 @@ function MovementCard({ date, day }: { date: string; day: Day }) {
           ref={exerciseInput}
           className="input"
           aria-label="Exercise, in your own words"
-          value={exercise}
+          value={exerciseField.text}
           maxLength={EXERCISE_MAX}
           placeholder="e.g. A long walk with Mia"
-          onFocus={() => (exerciseFocused.current = true)}
-          onChange={(e) => setExerciseText(e.target.value)}
-          onBlur={saveExercise}
-          onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget as HTMLInputElement).blur()}
+          onChange={(e) => exerciseField.edit(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && exerciseField.changed && (e.preventDefault(), void exerciseField.save())}
         />
+        <SaveRow changed={exerciseField.changed} justSaved={exerciseField.justSaved} onSave={() => void exerciseField.save()} />
       </div>
       <label className="sprout-check">
         <input type="checkbox" checked={day.stretch} onChange={(e) => void setStretch(date, e.target.checked)} />

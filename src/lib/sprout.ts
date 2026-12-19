@@ -8,10 +8,14 @@ import { LIMITS, getQuickEntry, quickId, saveQuickEntry, todayKey, type Mood } f
 import { notifyDataChanged } from './dataEvents';
 import {
   FOOD_CALORIES_MAX,
+  FOOD_COUNT_MAX,
   NUTRIENT_MAX,
   PORTION_MAX,
   WATER_MAX,
+  foodAtCount,
   listHealthDays,
+  numbersFor,
+  portionOf,
   newFoodLog,
   newTodo,
   updateHealthDay,
@@ -109,8 +113,10 @@ export type FoodDraft = {
   portion?: string;
   /** Scaled from my own numbers for another amount: how ("135 g of 150 g"). */
   scaled?: string;
-  /** How many (the numbers are for all of them together). */
+  /** How many. The numbers above are for all of them together (the single portion times this). */
   count?: number;
+  /** The single-portion numbers, when known (otherwise worked out from the total and the count). */
+  per?: { calories: number | null; protein: number | null; sugar: number | null; addedSugar: number | null };
   /** How much was eaten, as an amount. */
   amount?: { n: number; unit: string };
   edited?: boolean;
@@ -122,14 +128,24 @@ export type FoodDraft = {
 const grams = (v: number | null) => (v === null || !Number.isFinite(v) || v < 0 || v > NUTRIENT_MAX ? null : Math.round(v * 10) / 10);
 
 export function cleanFood(f: FoodDraft): Omit<FoodLog, 'id' | 'createdAt'> {
-  return {
-    name: f.name,
+  const total = {
     calories: f.calories === null || !Number.isFinite(f.calories) || f.calories < 0 || f.calories > FOOD_CALORIES_MAX ? null : Math.round(f.calories),
     protein: grams(f.protein),
     sugar: grams(f.sugar),
     addedSugar: grams(f.addedSugar),
+  };
+  const count = f.count && f.count > 1 ? Math.min(FOOD_COUNT_MAX, Math.round(f.count)) : 0;
+  // More than one: the single portion is kept next to the total (given, or worked out from the total).
+  const per = count
+    ? f.per
+      ? { calories: f.per.calories === null ? null : Math.round(f.per.calories * 10) / 10, protein: grams(f.per.protein), sugar: grams(f.per.sugar), addedSugar: grams(f.per.addedSugar) }
+      : portionOf({ ...total, count, per: undefined })
+    : null;
+  return {
+    name: f.name,
+    ...total,
     ...(f.scaled?.trim() ? { scaled: f.scaled.trim().slice(0, PORTION_MAX) } : {}),
-    ...(f.count && f.count > 1 ? { count: Math.min(500, Math.round(f.count)) } : {}),
+    ...(count ? { count, per: per! } : {}),
     ...(f.amount && Number.isFinite(f.amount.n) && f.amount.n > 0 ? { amount: { n: f.amount.n, unit: f.amount.unit.slice(0, 12) } } : {}),
     ...(f.edited ? { edited: true as const } : {}),
     ...(f.remember ? { remember: f.remember } : {}),
@@ -181,6 +197,13 @@ export const foodKey = (name: string) =>
 export const addFood = (date: string, food: FoodDraft) =>
   change(date, (d) => ({ ...d, foods: [...d.foods, newFoodLog(cleanFood(food))] }));
 
+/**
+ * "Cookie x4": plus and minus on an entry. The new numbers are always the single portion times the new count (never
+ * the old total times something), the entry keeps its place, its est. mark and its id. Never below 1.
+ */
+export const setFoodCount = (date: string, id: string, count: number) =>
+  change(date, (d) => ({ ...d, foods: d.foods.map((f) => (f.id === id ? foodAtCount(f, count) : f)) }));
+
 export const deleteFood = (date: string, id: string) => change(date, (d) => ({ ...d, foods: d.foods.filter((f) => f.id !== id) }));
 
 /** Changes one food in place (same place in the list, same id): new numbers, a new count, or a different food. */
@@ -195,32 +218,35 @@ export const replaceFood = (date: string, id: string, food: FoodDraft) =>
   }));
 
 /**
- * A food fixed by hand on Daily Sprout: new name and numbers, and whether it's an estimate, in the same place
- * with the same id. Everything else about it (count, portion, how it was worked out) stays as it was. A blank
- * number is saved blank. Changed numbers aren't remembered as this food's usual ones.
+ * A food fixed by hand on Daily Sprout: new name, new SINGLE-PORTION numbers and a quantity, and whether it's an
+ * estimate, in the same place with the same id. The entry's own numbers are the portion times the quantity. Anything
+ * else about it (how it was worked out) stays as it was. A blank number is saved blank. Changed numbers aren't
+ * remembered as this food's usual ones.
  */
 export const editFood = (
   date: string,
   id: string,
-  next: { name: string; calories: number | null; protein: number | null; sugar: number | null; addedSugar: number | null; estimate: boolean },
+  next: { name: string; calories: number | null; protein: number | null; sugar: number | null; addedSugar: number | null; estimate: boolean; count?: number; portion?: string },
 ) =>
   change(date, (d) => ({
     ...d,
     foods: d.foods.map((f) => {
       if (f.id !== id) return f;
-      const numbersChanged = f.calories !== next.calories || f.protein !== next.protein || f.sugar !== next.sugar || f.addedSugar !== next.addedSugar;
+      const was = portionOf(f);
+      const numbersChanged = was.calories !== next.calories || was.protein !== next.protein || was.sugar !== next.sugar || was.addedSugar !== next.addedSugar;
       // New numbers: a "scaled from…" note or an eaten amount would no longer be true.
-      const { estimate: _was, scaled: _scaled, amount: _amount, ...kept } = f;
-      void _was;
+      const { estimate: _was, scaled: _scaled, amount: _amount, portion: _portion, count: _c, per: _p, ...kept } = f;
+      void _was; void _c; void _p;
       const rest = numbersChanged ? kept : { ...kept, ...(_scaled ? { scaled: _scaled } : {}), ...(_amount ? { amount: _amount } : {}) };
+      const per = { calories: next.calories, protein: grams(next.protein), sugar: grams(next.sugar), addedSugar: grams(next.addedSugar) };
+      const count = Math.max(1, Math.min(FOOD_COUNT_MAX, Math.round(next.count ?? f.count ?? 1)));
+      const totals = numbersFor(per, count);
       return {
         ...rest,
         name: next.name.trim().slice(0, 60),
-        calories: next.calories,
-        protein: next.protein,
-        sugar: next.sugar,
-        addedSugar: next.addedSugar,
-        ...(next.estimate ? { estimate: true as const } : {}),
+        ...totals,
+        ...(count > 1 ? { count, per } : {}),
+        ...(next.estimate ? { estimate: true as const, ...((next.portion ?? _portion)?.trim() ? { portion: (next.portion ?? _portion)!.trim().slice(0, PORTION_MAX) } : {}) } : {}),
         ...(numbersChanged ? { edited: true as const } : {}),
       };
     }),

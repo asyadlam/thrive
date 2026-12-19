@@ -2471,3 +2471,24 @@ html.page-shell.keyboard-open .bottom-nav { display: none; } /* and never pops u
 /* Dreams & Nightmares on the Journal tab: the same card as "Need to talk about it", with a lavender moon. */
 .dreams-card { margin-top: 12px; scroll-margin-top: 76px; }
 .dreams-icon { background: #F2EFF8; color: #76669F; }
+
+/* Save buttons for typed fields, and the Estimate button */
+.save-field { display: flex; align-items: center; gap: 8px; }
+.save-field .input { flex: 1; min-width: 0; }
+.save-row { display: inline-flex; align-items: center; margin-top: 6px; }
+.save-field .save-row { margin-top: 0; }
+.save-row-btn { white-space: nowrap; }
+.save-row-done { color: var(--green-700); font-weight: 700; font-size: 0.9rem; white-space: nowrap; }
+.estimate-btn { margin: 6px 0 0; }
+.food-calorie-row { display: flex; align-items: flex-end; gap: 8px; }
+.food-calorie-row > .field { flex: 1; min-width: 0; }
+.food-calorie-row .estimate-btn { margin: 0 0 8px; white-space: nowrap; }
+.soft-toast { position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%); max-width: min(92vw, 420px); background: #fff; color: var(--text, #3d3a35); border: 1px solid var(--tint-sage, #dfe8d9); border-left: 4px solid var(--green-500, #7a9a6e); border-radius: 14px; padding: 10px 14px; box-shadow: 0 6px 20px rgba(60, 50, 30, 0.14); font-size: 0.92rem; z-index: 60; animation: assistant-toast-in 0.2s ease-out; }
+
+/* The quantity stepper on a food entry: "Cookie x4" with minus and plus */
+.food-stepper { position: relative; z-index: 1; pointer-events: auto; display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; }
+.food-stepper-btn { width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--tint-sage, #dfe8d9); background: #fff; color: var(--green-700); font: inherit; font-weight: 800; font-size: 1.1rem; line-height: 1; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.food-stepper-btn:disabled { opacity: 0.4; cursor: default; }
+.food-stepper-btn:focus-visible { outline: 2px solid var(--green-500); outline-offset: 2px; }
+.food-stepper-count { min-width: 2.2em; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
+.food-qty-field { max-width: 140px; }

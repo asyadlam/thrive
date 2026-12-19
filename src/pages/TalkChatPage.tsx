@@ -24,6 +24,7 @@ import {
   type ChatMessage,
   type TalkMode,
 } from '../lib/talk';
+import { signInNote } from '../lib/aiAuth';
 
 /** One chat bubble. `crisis` shows the Get Help card under it. Kept only in memory, never saved. */
 type Bubble = ChatMessage & { crisis?: boolean };
@@ -55,6 +56,7 @@ const CONSENT =
 const LOCAL_CLOSING = 'Thank you for talking it through. Be gentle with yourself, and here’s to a softer tomorrow.';
 
 function sorry(e: unknown): string {
+  if (e instanceof TalkFailure && e.code === 'signin') return `${signInNote('Talk')} Your entry is safe.`;
   return e instanceof TalkFailure && e.code === 'daily_limit'
     ? 'That’s all the talking for today. Your entry is safe, and the companion will be here tomorrow.'
     : 'I couldn’t reply just now. Your words are still here, so try again in a moment.';
@@ -206,7 +208,7 @@ export default function TalkChatPage() {
       }
       // Even if the companion can't answer, someone in crisis still sees where to get help.
       if (crisis) setMessages(history.map((m) => (m === lastUser ? { ...m, crisis: true } : m)));
-      const limit = e instanceof TalkFailure && e.code === 'daily_limit';
+      const limit = e instanceof TalkFailure && (e.code === 'daily_limit' || e.code === 'signin');
       setProblem({ text: sorry(e), retry: limit ? null : mode, detail: debugDetail(e) });
     } finally {
       // Only the newest request may clear the "waiting" state (End can replace a slow reply).

@@ -132,7 +132,7 @@ function emptyBecauseOfLength(raw: string): boolean {
   }
 }
 
-const DAILY_LIMIT = 200; // companion requests per visitor IP per day (UTC); one conversation is up to ~21
+const DAILY_LIMIT = 200; // companion requests per signed-in account per day (UTC); one conversation is up to ~21
 const MAX_MESSAGES = 40; // the app wraps up at about 40 messages
 const MAX_MESSAGE_CHARS = 4000;
 const MAX_ENTRY_CHARS = 50000; // the whole entry goes to the companion; only an extremely long one is trimmed
@@ -566,7 +566,7 @@ const CRISIS =
 
 /* -------------------------------------------- guardrails (as in /api/transcribe) -------------------------------------------- */
 
-type ErrorCode = 'forbidden' | 'daily_limit' | 'bad_request' | 'too_large' | 'not_configured' | 'provider_busy' | 'provider_error';
+type ErrorCode = 'forbidden' | 'not_logged_in' | 'auth_unavailable' | 'daily_limit' | 'bad_request' | 'too_large' | 'not_configured' | 'provider_busy' | 'provider_error';
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -636,6 +636,7 @@ async function hashIp(ip: string, day: string): Promise<string> {
 }
 
 const memoryCounts = new Map<string, number>();
+let warnedNoStore = false;
 
 async function countRequest(key: string): Promise<number> {
   const url = env.UPSTASH_REDIS_REST_URL || env.KV_REST_API_URL;
@@ -657,6 +658,10 @@ async function countRequest(key: string): Promise<number> {
     } catch {
       /* fall through to the in-memory count */
     }
+  }
+  if (!warnedNoStore) {
+    warnedNoStore = true;
+    console.warn('[limits] no persistent counter is set up (Upstash Redis / Vercel KV): daily limits restart with the server');
   }
   if (memoryCounts.size > 10_000) memoryCounts.clear();
   const next = (memoryCounts.get(key) ?? 0) + 1;
@@ -727,8 +732,51 @@ function tidyHistory(messages: ChatMessage[]): ChatMessage[] {
 /** Is there real writing in the entry, or is it blank / nearly blank? */
 const hasWriting = (body: string) => body.replace(/[\s\p{P}]/gu, '').length >= 12;
 
+/* ------------------------------ sign-in: the caller's Supabase login, checked here on the server ------------------------------ */
+// (The same block is in /api/assistant, /api/talk and /api/transcribe; each route stays one self-contained file.)
+
+/** Verified logins remembered for a couple of minutes (keyed by a hash of the token, never the token), so each recording isn't a trip to Supabase. */
+const verifiedLogins = new Map<string, { id: string; until: number }>();
+const LOGIN_CACHE_MS = 2 * 60 * 1000;
+
+/**
+ * Who is calling? The Supabase login token in "Authorization: Bearer …" is checked with Supabase itself, and the user
+ * id comes only from that answer, never from the request's body or address. Returns the user id, or the response to
+ * send back (401 when not signed in; 503 when Supabase can't be reached, which never lets anyone through).
+ */
+async function requireUser(request: Request): Promise<string | Response> {
+  const token = (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
+  if (!token || token.length > 4096) return fail('not_logged_in', 401);
+  const base = (env.SUPABASE_URL || env.VITE_SUPABASE_URL || '').trim().replace(/\/+$/, '');
+  const anon = (env.SUPABASE_ANON_KEY || env.VITE_SUPABASE_ANON_KEY || '').trim();
+  if (!base || !anon) return fail('not_configured', 503);
+  const cacheKey = await hashIp(token, 'login');
+  const known = verifiedLogins.get(cacheKey);
+  if (known && known.until > Date.now()) return known.id;
+  try {
+    const who = await fetch(`${base}/auth/v1/user`, { headers: { apikey: anon, Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5000) });
+    if (who.status === 401 || who.status === 403) return fail('not_logged_in', 401);
+    if (!who.ok) return fail('auth_unavailable', 503);
+    const user = (await who.json()) as { id?: string };
+    if (!user.id || !/^[0-9a-f-]{36}$/i.test(user.id)) return fail('not_logged_in', 401);
+    if (verifiedLogins.size > 2000) verifiedLogins.clear();
+    verifiedLogins.set(cacheKey, { id: user.id, until: Date.now() + LOGIN_CACHE_MS });
+    return user.id;
+  } catch {
+    return fail('auth_unavailable', 503);
+  }
+}
+
+/** Over today's limit? Each signed-in account has its own count; a looser per-IP count stays as a backstop. */
+async function overLimit(request: Request, userId: string, bucket: string, day: string, perUser: number): Promise<boolean> {
+  if ((await countRequest(`${bucket}:user:${day}:${await hashIp(userId, day)}`)) > perUser) return true;
+  return (await countRequest(`${bucket}:${day}:${await hashIp(visitorIp(request), day)}`)) > perUser * 3;
+}
+
 export async function POST(request: Request): Promise<Response> {
   if (!isFromMyApp(request)) return fail('forbidden', 403);
+  const caller = await requireUser(request); // signed in only; the id comes from the verified login
+  if (caller instanceof Response) return caller;
 
   const provider = providerConfig();
   if (!provider.apiKey) return fail('not_configured', 503);
@@ -758,8 +806,7 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   const day = new Date().toISOString().slice(0, 10);
-  const count = await countRequest(`talk:${day}:${await hashIp(visitorIp(request), day)}`);
-  if (count > DAILY_LIMIT) return fail('daily_limit', 429);
+  if (await overLimit(request, caller, 'talk', day, DAILY_LIMIT)) return fail('daily_limit', 429);
 
   const entryBlock = hasWriting(entry.body)
     ? `<entry>\n${entry.title ? `Title: ${entry.title}\n\n` : ''}${entry.body}\n</entry>`

@@ -33,8 +33,16 @@ export type FoodLog = {
   addedSugar: number | null;
   protein: number | null;
   createdAt: string;
-  /** How many of it, when more than one ("2 cookies"); the numbers are for all of them together. */
+  /**
+   * How many of it, when more than one ("Cookie x4"). `calories`, `protein`, `sugar` and `addedSugar` above are always
+   * the single-portion numbers (`per`) times this count, so the day's totals and ring need nothing special.
+   */
   count?: number;
+  /**
+   * The single-portion numbers, kept whenever `count` is more than one so the count can go up and down without ever
+   * scaling from an already multiplied total (exact label numbers stay exact at every count). Missing on one portion.
+   */
+  per?: PortionNumbers;
   /** True when Ask Thrive estimated some of the numbers (shown with a small "est." tag). Never set for numbers I gave. */
   estimate?: true;
   /** For an estimate: the portion it assumed, e.g. "1 medium cookie". */
@@ -55,6 +63,44 @@ export type FoodLog = {
 };
 
 export const PORTION_MAX = 60;
+/** Most of one food a single entry can hold. */
+export const FOOD_COUNT_MAX = 500;
+
+/** The four numbers of ONE portion of a food. */
+export type PortionNumbers = { calories: number | null; protein: number | null; sugar: number | null; addedSugar: number | null };
+
+const oneDecimal = (v: number) => Math.round(v * 10) / 10;
+
+/**
+ * The single-portion numbers of a food: the saved ones when it has them, otherwise (a count from before they were
+ * kept) its total divided by the count.
+ */
+export function portionOf(f: Pick<FoodLog, 'calories' | 'protein' | 'sugar' | 'addedSugar' | 'count' | 'per'>): PortionNumbers {
+  const n = f.count && f.count > 1 ? f.count : 1;
+  if (n === 1) return { calories: f.calories, protein: f.protein, sugar: f.sugar, addedSugar: f.addedSugar };
+  if (f.per) return { ...f.per };
+  const each = (v: number | null) => (v === null ? null : oneDecimal(v / n));
+  return { calories: each(f.calories), protein: each(f.protein), sugar: each(f.sugar), addedSugar: each(f.addedSugar) };
+}
+
+/** A portion's numbers times a count: calories whole, grams to one decimal. Always worked out from the portion. */
+export function numbersFor(per: PortionNumbers, count: number): PortionNumbers {
+  const times = (v: number | null, whole: boolean) => (v === null ? null : whole ? Math.round(v * count) : oneDecimal(v * count));
+  const sugar = times(per.sugar, false);
+  let added = times(per.addedSugar, false);
+  if (sugar !== null && added !== null && added > sugar) added = sugar;
+  return { calories: times(per.calories, true), protein: times(per.protein, false), sugar, addedSugar: added };
+}
+
+/** This food at another count: its numbers come from the single portion, never from the previous total. */
+export function foodAtCount(f: FoodLog, count: number): FoodLog {
+  const n = Math.max(1, Math.min(FOOD_COUNT_MAX, Math.round(count)));
+  const per = portionOf(f);
+  const { count: _c, per: _p, ...rest } = f;
+  void _c;
+  void _p;
+  return { ...rest, ...numbersFor(per, n), ...(n > 1 ? { count: n, per } : {}) };
+}
 
 /** Totals for a day's logs; a nutrient total is null when no log has that nutrient. */
 export function foodTotals(foods: FoodLog[]) {
@@ -171,6 +217,21 @@ export const isEmptyDay = (d: HealthDraft) =>
 
 export const getHealthDay = (date: string) => idbGet<HealthDay>(HEALTH_STORE, healthId(date));
 
+/**
+ * Writes to one day happen one at a time. Every change reads the day fresh, changes one thing and saves; without
+ * this, two changes close together (tapping away from the steps box onto a glass of water, two quick taps on a
+ * plus button, a recording landing while a field saves) could both read the same old copy, and the second save would
+ * quietly put the first one's change back.
+ */
+const dayQueue = new Map<string, Promise<unknown>>();
+function inOrder<T>(date: string, job: () => Promise<T>): Promise<T> {
+  const run = (dayQueue.get(date) ?? Promise.resolve()).catch(() => undefined).then(job);
+  const tail = run.catch(() => undefined);
+  dayQueue.set(date, tail);
+  void tail.then(() => dayQueue.get(date) === tail && dayQueue.delete(date));
+  return run;
+}
+
 /** Logged days, newest first. */
 export async function listHealthDays(opts: { withWorkingMemoryOnly?: boolean } = {}): Promise<HealthDay[]> {
   const all = await idbGetAll<HealthDay>(HEALTH_STORE);
@@ -184,7 +245,10 @@ export async function listHealthDays(opts: { withWorkingMemoryOnly?: boolean } =
  * Saves a day. A day with nothing filled in is removed, so the day list only shows days with something logged.
  * Stretch and to-dos the draft doesn't include are kept from what's saved now (read fresh, so nothing is lost).
  */
-export async function saveHealthDay(date: string, draft: HealthDraft, existing?: HealthDay): Promise<HealthDay | null> {
+export const saveHealthDay = (date: string, draft: HealthDraft, existing?: HealthDay): Promise<HealthDay | null> =>
+  inOrder(date, () => writeHealthDay(date, draft, existing));
+
+async function writeHealthDay(date: string, draft: HealthDraft, existing?: HealthDay): Promise<HealthDay | null> {
   if (draft.stretch === undefined || draft.todos === undefined || draft.intention === undefined) {
     const current = await getHealthDay(date);
     existing = existing ?? current;
@@ -249,7 +313,8 @@ const emptyRecord = (date: string, createdAt: string): HealthDay => ({
 export const hasLoggedData = (d: HealthDay) => !isEmptyDay(draftOf(d));
 
 /** Adds one recording to the day's Ask Thrive working memory, keeping the newest ASK_LOG_MAX. */
-export async function addAskLog(date: string, entry: AskLogEntry): Promise<void> {
+export const addAskLog = (date: string, entry: AskLogEntry): Promise<void> => inOrder(date, () => writeAskLog(date, entry));
+async function writeAskLog(date: string, entry: AskLogEntry): Promise<void> {
   const current = await getHealthDay(date);
   const t = now();
   const base = current ?? emptyRecord(date, t);
@@ -258,7 +323,8 @@ export async function addAskLog(date: string, entry: AskLogEntry): Promise<void>
 }
 
 /** Takes one recording out of the day's working memory (Undo). Nothing happens if it isn't there. */
-export async function removeAskLog(date: string, id: string): Promise<void> {
+export const removeAskLog = (date: string, id: string): Promise<void> => inOrder(date, () => dropAskLog(date, id));
+async function dropAskLog(date: string, id: string): Promise<void> {
   const current = await getHealthDay(date);
   if (!current?.askLog?.some((e) => e.id === id)) return;
   const askLog = current.askLog.filter((e) => e.id !== id);
@@ -273,11 +339,12 @@ export async function removeAskLog(date: string, id: string): Promise<void> {
  * Changes one day in place: reads it fresh, applies `change`, saves. Daily Sprout and the assistant both write
  * through this, so every place showing the day sees the same data.
  */
-export async function updateHealthDay(date: string, change: (d: Required<HealthDraft>) => Required<HealthDraft>): Promise<HealthDay | null> {
-  await noteRecord(HEALTH_STORE, healthId(date)); // for Ask Thrive's Undo (does nothing outside a recording)
-  const current = await getHealthDay(date);
-  return saveHealthDay(date, change(draftOf(current)), current);
-}
+export const updateHealthDay = (date: string, change: (d: Required<HealthDraft>) => Required<HealthDraft>): Promise<HealthDay | null> =>
+  inOrder(date, async () => {
+    await noteRecord(HEALTH_STORE, healthId(date)); // for Ask Thrive's Undo (does nothing outside a recording)
+    const current = await getHealthDay(date);
+    return writeHealthDay(date, change(draftOf(current)), current);
+  });
 
 export function healthDayFromBackup(raw: unknown): HealthDay | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -305,7 +372,10 @@ export function healthDayFromBackup(raw: unknown): HealthDay | null {
             addedSugar: grams(f.addedSugar),
             protein: grams(f.protein),
             createdAt: isIsoTime(f.createdAt) ? f.createdAt : created,
-            ...(typeof f.count === 'number' && Number.isInteger(f.count) && f.count > 1 && f.count <= 50 ? { count: f.count } : {}),
+            ...(typeof f.count === 'number' && Number.isInteger(f.count) && f.count > 1 && f.count <= FOOD_COUNT_MAX ? { count: f.count } : {}),
+            ...(typeof f.count === 'number' && f.count > 1 && f.per && typeof f.per === 'object'
+              ? { per: ((u: Record<string, unknown>) => ({ calories: typeof u.calories === 'number' && Number.isFinite(u.calories) && u.calories >= 0 && u.calories <= FOOD_CALORIES_MAX ? Math.round(u.calories * 10) / 10 : null, protein: grams(u.protein), sugar: grams(u.sugar), addedSugar: grams(u.addedSugar) }))(f.per as Record<string, unknown>) }
+              : {}),
             ...(typeof f.scaled === 'string' && f.scaled.trim() ? { scaled: f.scaled.trim().slice(0, PORTION_MAX) } : {}),
             ...(f.amount && typeof f.amount === 'object' && typeof (f.amount as { n?: unknown }).n === 'number' && typeof (f.amount as { unit?: unknown }).unit === 'string'
               ? { amount: { n: (f.amount as { n: number }).n, unit: (f.amount as { unit: string }).unit.slice(0, 12) } }

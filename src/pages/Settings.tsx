@@ -3,6 +3,7 @@ import { listSavedFoods } from '../lib/foodMemory';
 import { useDataVersion } from '../lib/dataEvents';
 import AccountSection from '../components/AccountSection';
 import { Link } from 'react-router-dom';
+import { SaveRow, useDraftField } from '../components/useDraftField';
 import PageShell from '../components/PageShell';
 import MyDataSection from '../components/MyDataSection';
 import TargetsSection from '../components/TargetsSection';
@@ -45,6 +46,9 @@ export default function Settings() {
     setStatus(saveSettings(merged) ? 'saved' : 'error');
   }
 
+  const nameField = useDraftField('settings.userName', settings.userName, (v) => update({ userName: v.trim().slice(0, USER_NAME_MAX) }));
+  const petField = useDraftField('settings.petName', settings.petName, (v) => update({ petName: v.trim().slice(0, PET_NAME_MAX) }));
+
   return (
     <PageShell title="Settings" subtitle="Make Thrive your own." pet={false}>
       <section className="card settings-section" aria-labelledby="about-heading">
@@ -59,12 +63,14 @@ export default function Settings() {
             id="user-name"
             type="text"
             className="input"
-            value={settings.userName}
+            value={nameField.text}
             maxLength={USER_NAME_MAX}
             autoComplete="given-name"
             placeholder="Your first name or a nickname"
-            onChange={(e) => update({ userName: e.target.value })}
+            onChange={(e) => nameField.edit(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && nameField.changed && (e.preventDefault(), void nameField.save())}
           />
+          <SaveRow changed={nameField.changed} justSaved={nameField.justSaved} onSave={() => void nameField.save()} />
           <p className="hint">Used only for the greeting on Home. Leave it blank to be greeted without a name.</p>
         </div>
       </section>
@@ -111,12 +117,14 @@ export default function Settings() {
               id="pet-name"
               type="text"
               className="input"
-              value={settings.petName}
+              value={petField.text}
               maxLength={PET_NAME_MAX}
               autoComplete="off"
               placeholder="e.g. Pip"
-              onChange={(e) => update({ petName: e.target.value })}
+              onChange={(e) => petField.edit(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && petField.changed && (e.preventDefault(), void petField.save())}
             />
+            <SaveRow changed={petField.changed} justSaved={petField.justSaved} onSave={() => void petField.save()} />
           </div>
         )}
 

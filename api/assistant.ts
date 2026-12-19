@@ -88,7 +88,7 @@ const REPLY_SCHEMA = {
   },
 };
 
-const DAILY_LIMIT = 300; // assistant requests per visitor IP per day (UTC)
+const DAILY_LIMIT = 300; // assistant requests per signed-in account per day (UTC); the per-IP backstop is three times this
 const MAX_MESSAGES = 30;
 const MAX_MESSAGE_CHARS = 2000;
 const MAX_BODY_BYTES = 100 * 1024;
@@ -146,6 +146,7 @@ Actions (dates are "YYYY-MM-DD"):
 - {"type":"set_todo_done","date":D,"id":"<to-do id>","done":true|false}
 - {"type":"move_todos","from":D,"fromWhen":"<their words for the day they are on, if not today>","to":D,"when":"<their words for the target day>","which":"open"|"all"}   ("move my to-dos to next Friday" → from today, when "next Friday", "open". Ticked to-dos only move if they clearly say to include the finished/done/checked ones → "all".)
 - {"type":"move_todo","from":D,"to":D,"when":"<their words for the target day>","id":"<to-do id>","text":"<the to-do's words>"}   (one named to-do: "move the email one to December 15th", "move call grandma back to today" — pick the id whose text matches, from the "from" day's to-dos; "move this/it to…" means the to-do just talked about. "Back to today" means from tomorrow to today.)
+- TO-DO TRANSFERS (copy or move between days) ARE ALWAYS ALLOWED. The source day and the target day are two DIFFERENT days; "today" as the source is perfectly normal ("copy my to-dos from today to tomorrow" → copy_todos, fromWhen "today", when "tomorrow"). NEVER leave "when" empty on a transfer, and never answer that they are "already on" a day: the app checks the target day itself and skips duplicates. Read the target from the sentence, whatever the wording: "copy over / bring over / carry over / move / push / shift / put / slide … (them / my to-dos / everything) … (to / onto / for / on) <day>", "I didn't get to these, put them tomorrow" → move_todos (unfinished ones), fromWhen "today", when "tomorrow"; "push everything from Monday to Wednesday" → move_todos fromWhen "Monday", when "Wednesday". "Didn't get to these, put them tomorrow" with no copy/move word is a MOVE of the unfinished ones; "copy", "bring over", "carry over" are COPIES. A clear request in casual words is never an unclear one.
 - {"type":"copy_todos","fromWhen":"<their words for the day to copy FROM>","when":"<their words for the day to copy TO, or null for today>","which":"open"|"all","text":"<one named to-do, or null>"}   (BRINGING TO-DOS FORWARD from a past day: "copy my to-dos from yesterday to today", "bring over yesterday's to-dos", "carry over what I didn't do yesterday", "get my to-dos from Monday" (the most recent Monday), "copy the dentist one from yesterday" → "text": "dentist". The source day is left completely unchanged; the app adds them to the target day (today when they don't name one), skipping any already there. Only unfinished ones come over; "which": "all" ONLY if they say to include the done/ticked ones ("all my to-dos" alone still means the unfinished ones). Several named ones → one copy_todos per name. COPY VERSUS MOVE: copy, bring over, carry over, get, repeat and anything unclear → copy_todos. Only an explicit "move" (e.g. "move yesterday's to-dos to today") is move_todos with "fromWhen": "yesterday", which takes them off that day. Never delete from a past day on a guess.)
 - {"type":"add_food","date":D,"name":"...","count":N,"numbersAre":"each"|"total","calories":N,"protein":N,"sugar":N,"addedSugar":N,"estimate":true|false,"portion":"...","portionSaid":true|false,"base":{…},"eaten":{…},"fraction":N}   (one action per food; see FOOD below — "count"/"numbersAre" for COUNTS, "base"/"eaten"/"fraction" only for portion maths)
 - {"type":"copy_food","from":D,"fromWhen":"<their words for that day>","to":D,"id":"<food id if you can see it>","name":"<the food as they said it>","fraction":N,"count":N}   (REFERENCES: "the same pasta and pesto as yesterday", "same as on Monday", "I had the same breakfast as this morning", "copy yesterday's oatmeal" → copy_food, NEVER add_food with a new estimate. One action per food. "fromWhen" = their words ("yesterday", "on Monday", "last Friday", "November 20th", "this morning"). Again on the same day ("put quadratini again, same numbers as before", "another one of those") → copy_food with "fromWhen": "earlier today". The app copies that entry's numbers exactly. "but half" / "a third of it" → "fraction" (0.5, 0.333…); "but only two of them" / "three of them this time" → "count"; "twice" / "double" → "count": 2. Nothing else.)
@@ -229,7 +230,7 @@ Rules:
 
 /* -------------------------------------------- guardrails (as in /api/talk) -------------------------------------------- */
 
-type ErrorCode = 'forbidden' | 'daily_limit' | 'bad_request' | 'too_large' | 'not_configured' | 'provider_busy' | 'rate_limited' | 'provider_error' | 'provider_unreachable';
+type ErrorCode = 'forbidden' | 'not_logged_in' | 'auth_unavailable' | 'daily_limit' | 'bad_request' | 'too_large' | 'not_configured' | 'provider_busy' | 'rate_limited' | 'provider_error' | 'provider_unreachable';
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
@@ -267,6 +268,7 @@ async function hashIp(ip: string, day: string): Promise<string> {
 }
 
 const memoryCounts = new Map<string, number>();
+let warnedNoStore = false;
 async function countRequest(key: string): Promise<number> {
   const url = env.UPSTASH_REDIS_REST_URL || env.KV_REST_API_URL;
   const token = env.UPSTASH_REDIS_REST_TOKEN || env.KV_REST_API_TOKEN;
@@ -287,6 +289,10 @@ async function countRequest(key: string): Promise<number> {
     } catch {
       /* fall through to the in-memory count */
     }
+  }
+  if (!warnedNoStore) {
+    warnedNoStore = true;
+    console.warn('[limits] no persistent counter is set up (Upstash Redis / Vercel KV): daily limits restart with the server');
   }
   if (memoryCounts.size > 10_000) memoryCounts.clear();
   const next = (memoryCounts.get(key) ?? 0) + 1;
@@ -371,7 +377,7 @@ function readReply(text: string): { reply: Reply } | { error: string } {
 /** A backup for one food the main reply left without numbers: an estimate of one portion, never a blank. */
 const ESTIMATE = `Estimate the nutrition of the food below for the portion given, or for one typical single serving if no portion is given. Reply with ONE JSON object and nothing else: {"calories": N, "protein": N, "sugar": N, "addedSugar": N, "portion": "<the portion you assumed, short and plain, e.g. 1 bowl, 1 medium banana>", "known": true|false}. Calories are a whole number; grams may have one decimal. "sugar" is total sugar and "addedSugar" is added sugar only (fruit, plain milk and plain vegetables have 0 added sugar); added sugar is never more than total sugar. "known": false only if you truly cannot tell what food this is (then give no numbers).`;
 
-async function estimateFood(provider: ReturnType<typeof providerConfig>, name: string, portion: string): Promise<Response> {
+async function estimateFood(provider: { baseUrl: string; model: string; apiKey: string }, name: string, portion: string): Promise<Response> {
   const isGptOss = /(^|\/)gpt-oss/i.test(provider.model);
   try {
     const res = await fetch(`${provider.baseUrl}/chat/completions`, {
@@ -441,8 +447,51 @@ async function translateLines(provider: ReturnType<typeof providerConfig>, lang:
   }
 }
 
+/* ------------------------------ sign-in: the caller's Supabase login, checked here on the server ------------------------------ */
+// (The same block is in /api/assistant, /api/talk and /api/transcribe; each route stays one self-contained file.)
+
+/** Verified logins remembered for a couple of minutes (keyed by a hash of the token, never the token), so each recording isn't a trip to Supabase. */
+const verifiedLogins = new Map<string, { id: string; until: number }>();
+const LOGIN_CACHE_MS = 2 * 60 * 1000;
+
+/**
+ * Who is calling? The Supabase login token in "Authorization: Bearer …" is checked with Supabase itself, and the user
+ * id comes only from that answer, never from the request's body or address. Returns the user id, or the response to
+ * send back (401 when not signed in; 503 when Supabase can't be reached, which never lets anyone through).
+ */
+async function requireUser(request: Request): Promise<string | Response> {
+  const token = (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
+  if (!token || token.length > 4096) return fail('not_logged_in', 401);
+  const base = (env.SUPABASE_URL || env.VITE_SUPABASE_URL || '').trim().replace(/\/+$/, '');
+  const anon = (env.SUPABASE_ANON_KEY || env.VITE_SUPABASE_ANON_KEY || '').trim();
+  if (!base || !anon) return fail('not_configured', 503);
+  const cacheKey = await hashIp(token, 'login');
+  const known = verifiedLogins.get(cacheKey);
+  if (known && known.until > Date.now()) return known.id;
+  try {
+    const who = await fetch(`${base}/auth/v1/user`, { headers: { apikey: anon, Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5000) });
+    if (who.status === 401 || who.status === 403) return fail('not_logged_in', 401);
+    if (!who.ok) return fail('auth_unavailable', 503);
+    const user = (await who.json()) as { id?: string };
+    if (!user.id || !/^[0-9a-f-]{36}$/i.test(user.id)) return fail('not_logged_in', 401);
+    if (verifiedLogins.size > 2000) verifiedLogins.clear();
+    verifiedLogins.set(cacheKey, { id: user.id, until: Date.now() + LOGIN_CACHE_MS });
+    return user.id;
+  } catch {
+    return fail('auth_unavailable', 503);
+  }
+}
+
+/** Over today's limit? Each signed-in account has its own count; a looser per-IP count stays as a backstop. */
+async function overLimit(request: Request, userId: string, bucket: string, day: string, perUser: number): Promise<boolean> {
+  if ((await countRequest(`${bucket}:user:${day}:${await hashIp(userId, day)}`)) > perUser) return true;
+  return (await countRequest(`${bucket}:${day}:${await hashIp(visitorIp(request), day)}`)) > perUser * 3;
+}
+
 export async function POST(request: Request): Promise<Response> {
   if (!isFromMyApp(request)) return fail('forbidden', 403);
+  const caller = await requireUser(request); // signed in only; the id comes from the verified login
+  if (caller instanceof Response) return caller;
   const provider = providerConfig(); // Groq: the backup estimate and translating confirmations
   if (!provider.apiKey && !sortingProvider().apiKey) return fail('not_configured', 503);
   if (Number(request.headers.get('content-length') || 0) > MAX_BODY_BYTES) return fail('too_large', 413);
@@ -464,7 +513,7 @@ export async function POST(request: Request): Promise<Response> {
     const lines = Array.isArray(tr.lines) ? tr.lines.filter((l): l is string => typeof l === 'string').slice(0, 30).map((l) => l.slice(0, 600)) : [];
     if (!lang || !lines.length) return fail('bad_request', 400);
     const day = new Date().toISOString().slice(0, 10);
-    if ((await countRequest(`assistant:${day}:${await hashIp(visitorIp(request), day)}`)) > DAILY_LIMIT) return fail('daily_limit', 429);
+    if (await overLimit(request, caller, 'assistant', day, DAILY_LIMIT)) return fail('daily_limit', 429);
     if (!provider.apiKey) return fail('not_configured', 503);
     return translateLines(provider, lang, lines);
   }
@@ -474,14 +523,17 @@ export async function POST(request: Request): Promise<Response> {
     const name = typeof est.name === 'string' ? est.name.trim().slice(0, 80) : '';
     if (!name) return fail('bad_request', 400);
     const day = new Date().toISOString().slice(0, 10);
-    if ((await countRequest(`assistant:${day}:${await hashIp(visitorIp(request), day)}`)) > DAILY_LIMIT) return fail('daily_limit', 429);
-    if (!provider.apiKey) return fail('not_configured', 503);
-    return estimateFood(provider, name, typeof est.portion === 'string' ? est.portion.trim().slice(0, 60) : '');
+    if (await overLimit(request, caller, 'assistant', day, DAILY_LIMIT)) return fail('daily_limit', 429);
+    // Groq as always; the OpenAI sorting key stands in when Groq isn't set up.
+    const sorter = sortingProvider();
+    const usable = provider.apiKey ? provider : sorter.apiKey ? { baseUrl: sorter.baseUrl, model: sorter.model, apiKey: sorter.apiKey } : null;
+    if (!usable) return fail('not_configured', 503);
+    return estimateFood(usable, name, typeof est.portion === 'string' ? est.portion.trim().slice(0, 60) : '');
   }
   if (!input) return fail('bad_request', 400);
 
   const day = new Date().toISOString().slice(0, 10);
-  if ((await countRequest(`assistant:${day}:${await hashIp(visitorIp(request), day)}`)) > DAILY_LIMIT) return fail('daily_limit', 429);
+  if (await overLimit(request, caller, 'assistant', day, DAILY_LIMIT)) return fail('daily_limit', 429);
 
   // The page as it is now, then (separately, compact) Ask Thrive's own last few recordings today.
   const { recentContext, ...page } = input.context as Record<string, unknown>;

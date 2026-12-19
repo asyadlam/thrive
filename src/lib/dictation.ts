@@ -3,6 +3,8 @@
   (our own server function), and nothing about it is saved by the app.
 */
 
+import { loginHeader } from './aiAuth';
+
 export const MAX_RECORDING_MS = 5 * 60 * 1000; // one recording is at most 5 minutes
 
 /** Recording formats to try, best first (Chrome/Firefox record webm/ogg, Safari records mp4). */
@@ -31,7 +33,7 @@ export function appendDictation(existing: string, dictated: string): string {
   return `${existing} ${words}`;
 }
 
-export type DictationError = 'daily_limit' | 'failed';
+export type DictationError = 'daily_limit' | 'failed' | 'signin';
 
 /**
  * Sends one recording to our server for transcription. Throws a DictationError code on failure.
@@ -44,13 +46,15 @@ export async function transcribe(audio: Blob, signal?: AbortSignal, raw = false)
   form.append('file', audio, `dictation.${ext}`);
   if (raw) form.append('format', 'raw');
   let res: Response;
+  const login = await loginHeader();
+  if (!login) throw 'signin' satisfies DictationError;
   try {
-    res = await fetch('/api/transcribe', { method: 'POST', body: form, signal });
+    res = await fetch('/api/transcribe', { method: 'POST', body: form, headers: login, signal });
   } catch {
     throw 'failed' satisfies DictationError;
   }
   const data = (await res.json().catch(() => null)) as { text?: unknown; error?: unknown } | null;
-  if (!res.ok || !data) throw (data?.error === 'daily_limit' ? 'daily_limit' : 'failed') satisfies DictationError;
+  if (!res.ok || !data) throw (data?.error === 'daily_limit' ? 'daily_limit' : res.status === 401 || data?.error === 'not_logged_in' ? 'signin' : 'failed') satisfies DictationError;
   if (typeof data.text !== 'string') throw 'failed' satisfies DictationError; // e.g. no server function running
   return data.text;
 }

@@ -3,13 +3,14 @@
   chat page; nothing here saves it. Only a summary the person confirms is saved (see saveTalkSummary).
 */
 
+import { loginHeader } from './aiAuth';
 import { loadSettings } from './settings';
 import { formatLongDay, todayKey, type TalkSummary, type TranscriptLine } from './journal';
 import { downloadFile } from './backup';
 
 export type ChatMessage = { role: 'user' | 'assistant'; content: string };
 export type TalkMode = 'open' | 'reply' | 'close' | 'summary';
-export type TalkError = 'daily_limit' | 'failed';
+export type TalkError = 'daily_limit' | 'failed' | 'signin';
 
 /** Why a companion call failed. `detail` is the provider's status/code while debugging (never any text). */
 export class TalkFailure extends Error {
@@ -99,10 +100,12 @@ export async function askCompanion(
   memory?: { notes: string[]; proposeNotes?: boolean },
 ): Promise<{ reply: string; crisis: boolean; builtIn: boolean; notes: string[]; sprout: string; bridge: BridgeWords | null }> {
   let res: Response;
+  const login = await loginHeader();
+  if (!login) throw new TalkFailure('signin', 'not signed in');
   try {
     res = await fetch('/api/talk', {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...login },
       body: JSON.stringify({
         mode,
         entry,
@@ -137,7 +140,7 @@ export async function askCompanion(
     ]
       .filter(Boolean)
       .join(' · ');
-    throw new TalkFailure(data?.error === 'daily_limit' ? 'daily_limit' : 'failed', detail);
+    throw new TalkFailure(data?.error === 'daily_limit' ? 'daily_limit' : res.status === 401 || data?.error === 'not_logged_in' ? 'signin' : 'failed', detail);
   }
   if (typeof data.reply !== 'string' || !data.reply.trim()) throw new TalkFailure('failed', 'empty reply');
   const notes = Array.isArray(data.notes)

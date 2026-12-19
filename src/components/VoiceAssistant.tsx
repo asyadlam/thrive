@@ -1,3 +1,4 @@
+import { knownSignedOut, signInNote } from '../lib/aiAuth';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { MicIcon } from './icons';
@@ -193,6 +194,12 @@ export default function VoiceAssistant() {
   }
 
   async function start() {
+    // No account: say so before anyone speaks (checked at once, so the microphone prompt still comes from this tap).
+    if (knownSignedOut()) {
+      setPhase('idle');
+      show([signInNote('Ask Thrive')]);
+      return;
+    }
     setPhase('starting');
     try {
       // The one shared way Thrive asks for the microphone, straight from this tap.
@@ -323,7 +330,9 @@ export default function VoiceAssistant() {
           ? e.message
           : e === 'daily_limit'
             ? 'That’s all the listening I can do today. Everything still works by hand.'
-            : e === 'failed'
+            : e === 'signin'
+              ? signInNote('Ask Thrive')
+              : e === 'failed'
               ? 'Couldn’t turn that recording into words just now, so nothing was changed. Tap the mic and try again.'
               : 'Couldn’t finish that one, so nothing was changed. Tap the mic and try again.',
       ]);
