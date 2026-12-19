@@ -310,7 +310,19 @@ function EditFood({ date, food, onDone, foods }: { date: string; food: FoodLog; 
   return (
     <form className="food-form food-edit" onSubmit={(e) => void save(e)} noValidate autoComplete="off" aria-label={`Edit ${food.name || 'this food'}`}>
       <div className="field">
-        <label htmlFor={`food-edit-${food.id}`}>Food</label>
+        <div className="food-label-row">
+          <label htmlFor={`food-edit-${food.id}`}>Food</label>
+          <EstimateButton
+            name={name}
+            onEstimate={(e) => {
+              setNums({ kcal: String(e.calories), protein: asText(e.protein), sugar: asText(e.sugar), added: asText(e.addedSugar) });
+              setEstimate(true);
+              setTouchedEstimate(false);
+              setPortion(e.portion);
+              setError(null);
+            }}
+          />
+        </div>
         <FoodNameInput
           id={`food-edit-${food.id}`}
           value={name}
@@ -338,22 +350,10 @@ function EditFood({ date, food, onDone, foods }: { date: string; food: FoodLog; 
           }}
         />
       </div>
-      <div className="food-calorie-row">
-        <label className="field food-qty-field">
-          <span>How many</span>
-          <input className="input" autoComplete="off" inputMode="numeric" value={qty} onChange={(e) => (setQty(e.target.value), setError(null))} />
-        </label>
-        <EstimateButton
-          name={name}
-          onEstimate={(e) => {
-            setNums({ kcal: String(e.calories), protein: asText(e.protein), sugar: asText(e.sugar), added: asText(e.addedSugar) });
-            setEstimate(true);
-            setTouchedEstimate(false);
-            setPortion(e.portion);
-            setError(null);
-          }}
-        />
-      </div>
+      <label className="field food-qty-field">
+        <span>How many</span>
+        <input className="input" autoComplete="off" inputMode="numeric" value={qty} onChange={(e) => (setQty(e.target.value), setError(null))} />
+      </label>
       <label className="food-est-toggle">
         <input
           type="checkbox"
@@ -480,7 +480,21 @@ function FoodCard({ date, foods }: { date: string; foods: FoodLog[] }) {
       {adding ? (
         <form className="food-form" onSubmit={(e) => void add(e)} noValidate autoComplete="off">
           <div className="field">
-            <label htmlFor="sprout-food-title">Food</label>
+            <div className="food-label-row">
+              <label htmlFor="sprout-food-title">Food</label>
+              <EstimateButton
+                name={name}
+                onEstimate={(e) => {
+                  setKcal(String(e.calories));
+                  setProtein(asText(e.protein));
+                  setSugar(asText(e.sugar));
+                  setAdded(asText(e.addedSugar));
+                  setFromEstimate(true);
+                  setEstimatePortion(e.portion);
+                  setError(null);
+                }}
+              />
+            </div>
             <FoodNameInput
               id="sprout-food-title"
               value={name}
@@ -499,27 +513,13 @@ function FoodCard({ date, foods }: { date: string; foods: FoodLog[] }) {
             />
           </div>
           <div className="sprout-food-grid">
-            <div className="food-calorie-row">
-              <label className="field">
-                <span>Calories</span>
-                <span className="about-number">
-                  <input className="input" autoComplete="off" inputMode="numeric" value={kcal} placeholder="—" onChange={(e) => (setKcal(e.target.value), setError(null), setFromEstimate(false))} />
-                  <span className="about-unit" aria-hidden="true">kcal</span>
-                </span>
-              </label>
-              <EstimateButton
-                name={name}
-                onEstimate={(e) => {
-                  setKcal(String(e.calories));
-                  setProtein(asText(e.protein));
-                  setSugar(asText(e.sugar));
-                  setAdded(asText(e.addedSugar));
-                  setFromEstimate(true);
-                  setEstimatePortion(e.portion);
-                  setError(null);
-                }}
-              />
-            </div>
+            <label className="field">
+              <span>Calories</span>
+              <span className="about-number">
+                <input className="input" autoComplete="off" inputMode="numeric" value={kcal} placeholder="—" onChange={(e) => (setKcal(e.target.value), setError(null), setFromEstimate(false))} />
+                <span className="about-unit" aria-hidden="true">kcal</span>
+              </span>
+            </label>
             <label className="field">
               <span>Protein</span>
               <span className="about-number">

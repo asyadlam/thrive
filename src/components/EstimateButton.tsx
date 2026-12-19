@@ -36,8 +36,15 @@ export default function EstimateButton({ name, onEstimate }: { name: string; onE
 
   return (
     <>
-      <button type="button" className="btn btn-small estimate-btn" onClick={() => void run()} disabled={busy || !name.trim()} aria-busy={busy}>
-        {busy ? 'Estimating…' : 'Estimate'}
+      <button
+        type="button"
+        className="estimate-pill"
+        onClick={() => void run()}
+        disabled={busy || !name.trim()}
+        aria-busy={busy}
+        aria-label={busy ? 'Estimating' : 'Estimate'}
+      >
+        {busy ? '…' : 'Est.'}
       </button>
       {note && (
         <div className="soft-toast" role="status">

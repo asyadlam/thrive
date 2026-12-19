@@ -2479,10 +2479,6 @@ html.page-shell.keyboard-open .bottom-nav { display: none; } /* and never pops u
 .save-field .save-row { margin-top: 0; }
 .save-row-btn { white-space: nowrap; }
 .save-row-done { color: var(--green-700); font-weight: 700; font-size: 0.9rem; white-space: nowrap; }
-.estimate-btn { margin: 6px 0 0; }
-.food-calorie-row { display: flex; align-items: flex-end; gap: 8px; }
-.food-calorie-row > .field { flex: 1; min-width: 0; }
-.food-calorie-row .estimate-btn { margin: 0 0 8px; white-space: nowrap; }
 .soft-toast { position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%); max-width: min(92vw, 420px); background: #fff; color: var(--text, #3d3a35); border: 1px solid var(--tint-sage, #dfe8d9); border-left: 4px solid var(--green-500, #7a9a6e); border-radius: 14px; padding: 10px 14px; box-shadow: 0 6px 20px rgba(60, 50, 30, 0.14); font-size: 0.92rem; z-index: 60; animation: assistant-toast-in 0.2s ease-out; }
 
 /* The quantity stepper on a food entry: "Cookie x4" with minus and plus */
@@ -2492,3 +2488,11 @@ html.page-shell.keyboard-open .bottom-nav { display: none; } /* and never pops u
 .food-stepper-btn:focus-visible { outline: 2px solid var(--green-500); outline-offset: 2px; }
 .food-stepper-count { min-width: 2.2em; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
 .food-qty-field { max-width: 140px; }
+
+/* The Food label line: "Food" on the left, the small Est. pill on the right. Nothing else shares the number grid. */
+.food-label-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; }
+.food-label-row label { margin: 0; }
+.estimate-pill { flex: none; box-sizing: border-box; min-width: 56px; min-height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--tint-sage, #dfe8d9); background: #fff; color: var(--green-700); font: inherit; font-size: 0.85rem; font-weight: 700; line-height: 1; cursor: pointer; }
+.estimate-pill:disabled { opacity: 0.45; cursor: default; }
+.estimate-pill:focus-visible { outline: 2px solid var(--green-500); outline-offset: 2px; }
+.food-form { min-width: 0; max-width: 100%; box-sizing: border-box; }
